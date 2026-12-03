@@ -9,3 +9,6 @@
 *.png
 *.wav
 *.log
+/.deps/
+# The title's own artwork
+!/ps5/sce_sys/*.png

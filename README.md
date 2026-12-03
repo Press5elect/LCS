@@ -24,6 +24,52 @@ What the loader does differently from the phone:
   decoder by `tests/etc1_check.cpp`.
 - **Videos** are not played yet: the game is told the intro has ended.
 
+## On the PS5
+
+The title is `PPSA99252`. Copy its folder to `/data/homebrew/PPSA99252/` and start it the way you
+start other homebrew. Put the game's files, from your own copy, in **one** of these folders (the
+first one that holds an APK is used):
+
+| Folder | Where |
+| --- | --- |
+| `/data/lcs/` | the console's storage |
+| `lcs/` | the top of a USB drive (`/mnt/usb0/lcs/`, `/mnt/usb1/lcs/`) or the extended storage (`/mnt/ext0/lcs/`) |
+
+That folder holds the APK (any name ending in `.apk`, version 2.4) and its two OBB files
+(`main.*.obb` and `patch.*.obb`) beside it. The game's own files and its saves are kept in
+`/data/lcs/files/` and `/data/lcs/saves/`; the boot log is `/data/lcs/boot.log` (send it when
+something goes wrong). If no APK is found, or the game does not start, the title says why in the
+boot log and waits: close it with the PS button.
+
+| Pad | Game |
+| --- | --- |
+| Cross, Circle, Square, Triangle | A, B, X, Y |
+| L1, R1, L2, R2 | L1, R1, left and right triggers |
+| L3, R3, sticks, D-pad | the same |
+| Options | Start |
+| Touch pad (press) | Back |
+
+The picture goes through OpenGL ES on Zink on RADV (Vulkan): the game's GLES calls are run by
+Mesa's OpenGL ES on Zink, which draws with RADV, the Vulkan driver linked into the title. The
+console's own OpenGL is not used.
+
+## Building the PS5 build
+
+Beside this checkout: `PS5_Vulkan` (its RADV link recipe, native tool and `libc.prx`, set up with
+its `tools/setup-native-dependencies.sh` and `tools/build-radv.sh release`), `PS5_Mesa` and
+`PS5_PayloadSDK`.
+
+```bash
+ps5/tools/build-mesa.sh        # RADV + Zink + ps5gl from PS5_Mesa's pin and ps5/patches/mesa -> .deps/mesa-ps5/
+ps5/tools/build.sh             # the title -> dist/PPSA99252/ (eboot.bin, sce_sys/, sce_module/, notices)
+python3 ps5/tools/stage-notices.py --check dist/PPSA99252
+ps5/tools/make-release-zip.sh vX.Y.Z   # dist/PS5_GTALCS-vX.Y.Z.zip and dist/SHA256SUMS
+```
+
+The pins: PS5_Mesa in `ps5/tools/build-mesa.sh`, the payload SDK in `ps5/tools/setup-sdk.sh`,
+Dynarmic, OpenAL Soft and miniz in `tools/fetch-deps.sh`. The changes each needs for the console
+are in `ps5/patches/<name>/`.
+
 ## Building the PC test build
 
 ```bash
@@ -41,7 +87,11 @@ records the sound.
 ## Status
 
 On the PC build the game reaches the menu, starts a new game and plays its cutscenes with
-textures, subtitles and sound. The PS5 build is not done yet, and nothing has run on a console.
+textures, subtitles and sound. Built with `-DLCS_GFX=ps5gl -DLCS_PS5GL=<ps5gl build>`, the PC build
+draws through the same ps5gl and Zink as the console (on lavapipe), and its pictures match the EGL
+build's.
+
+The PS5 build compiles, links and is signed, but **nothing has run on a console yet**.
 
 ## Licence
 

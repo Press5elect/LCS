@@ -7,7 +7,12 @@
 #include <map>
 #include <mutex>
 
+#include <cstring>
+
 #include <sys/mman.h>
+#if defined(__PROSPERO__)
+#include <ps5platform/shm.h>
+#endif
 
 namespace lcs::mem {
 
@@ -52,8 +57,38 @@ u32 class_of(u32 size) {
 
 constexpr u32 round16(u32 v) { return (v + 15) & ~15u; }
 
+#if defined(__PROSPERO__)
+// On the console the window is reserved and only what is used is committed (direct memory, in
+// 64 KiB units): the fixed regions at start, the heap in 1 MiB steps as its top grows.
+constexpr u64 kCommitStep = 1u << 20;
+u64 g_committed = layout::kHeapBase;   // heap committed up to here
+
+bool commit(u64 from, u64 to) {
+    if (ps5_vrange_commit(base + from, to - from, PROT_READ | PROT_WRITE) != 0) return false;
+    std::memset(base + from, 0, to - from);   // the guest's fresh memory is zero, as on Android
+    return true;
+}
+#endif
+
+bool grow_to(u64 top) {  // make guest memory up to top usable; caller holds the heap lock
+#if defined(__PROSPERO__)
+    if (top <= g_committed) return true;
+    u64 to = (top + kCommitStep - 1) & ~(kCommitStep - 1);
+    if (to > layout::kHeapEnd) to = layout::kHeapEnd;
+    if (!commit(g_committed, to)) {
+        LOGE("mem: could not commit guest heap to 0x%llx", (unsigned long long)to);
+        return false;
+    }
+    g_committed = to;
+#else
+    (void)top;
+#endif
+    return true;
+}
+
 gaddr carve(u32 bytes) {  // from the top of the heap; caller holds the lock
     if (u64(g_heap_top) + bytes > layout::kHeapEnd) return 0;
+    if (!grow_to(u64(g_heap_top) + bytes)) return 0;
     gaddr r = g_heap_top;
     g_heap_top += bytes;
     return r;
@@ -95,6 +130,19 @@ void large_give(gaddr at, u32 block) {
 }  // namespace
 
 bool init() {
+#if defined(__PROSPERO__)
+    void* p = nullptr;
+    if (ps5_vrange_reserve(kWindow, nullptr, kWindow, &p) != 0 &&
+        ps5_vrange_reserve(kWindow, nullptr, 1u << 21, &p) != 0) {
+        LOGE("mem: could not reserve the 4 GiB guest window");
+        return false;
+    }
+    base = static_cast<u8*>(p);
+    if (!commit(layout::kThunkBase, layout::kHeapBase)) {
+        LOGE("mem: could not commit the guest's fixed regions");
+        return false;
+    }
+#else
     void* p = mmap(nullptr, kWindow, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (p == MAP_FAILED) {
         LOGE("mem: could not reserve the 4 GiB guest window");
@@ -107,12 +155,17 @@ bool init() {
         LOGE("mem: could not commit the guest window");
         return false;
     }
+#endif
     LOGI("mem: guest window at %p", static_cast<void*>(base));
     return true;
 }
 
 void shutdown() {
+#if defined(__PROSPERO__)
+    if (base) ps5_vrange_release(base, kWindow);
+#else
     if (base) munmap(base, kWindow);
+#endif
     base = nullptr;
 }
 

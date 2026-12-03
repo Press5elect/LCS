@@ -1,0 +1,902 @@
+From a301227838e8424fee09c56afdca2463d6e08b95 Mon Sep 17 00:00:00 2001
+From: Press5elect <press5elect@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 18:27:36 +0000
+Subject: [PATCH 1/2] zink: display and headless surfaces, a linked Vulkan
+ driver; ps5gl: GLES on Zink with no window system
+
+---
+ meson.options                             |   8 +
+ src/gallium/drivers/zink/zink_instance.py |   1 +
+ src/gallium/drivers/zink/zink_kopper.c    |  90 ++++++
+ src/gallium/drivers/zink/zink_kopper.h    |   7 +-
+ src/gallium/drivers/zink/zink_public.h    |   6 +
+ src/gallium/drivers/zink/zink_screen.c    |  24 ++
+ src/gallium/frontends/ps5gl/meson.build   |  14 +
+ src/gallium/frontends/ps5gl/ps5gl.c       | 361 ++++++++++++++++++++++
+ src/gallium/frontends/ps5gl/ps5gl.h       |  59 ++++
+ src/gallium/meson.build                   |   7 +
+ src/gallium/targets/ps5gl/meson.build     |  24 ++
+ src/gallium/targets/ps5gl/ps5gl_test.c    |  90 ++++++
+ 12 files changed, 690 insertions(+), 1 deletion(-)
+ create mode 100644 src/gallium/frontends/ps5gl/meson.build
+ create mode 100644 src/gallium/frontends/ps5gl/ps5gl.c
+ create mode 100644 src/gallium/frontends/ps5gl/ps5gl.h
+ create mode 100644 src/gallium/targets/ps5gl/meson.build
+ create mode 100644 src/gallium/targets/ps5gl/ps5gl_test.c
+
+diff --git a/meson.options b/meson.options
+index 4366bb9..57e42d4 100644
+--- a/meson.options
++++ b/meson.options
+@@ -79,6 +79,14 @@ option(
+                 'Cannot be disabled if xmlconfig is enabled.'
+ )
+ 
++option(
++  'gallium-ps5gl',
++  type : 'boolean',
++  value : false,
++  description : 'Build ps5gl: OpenGL ES through Zink with no window system (a display or ' +
++                'a headless surface), as one static library (libps5gl.a). Needs zink.'
++)
++
+ option(
+   'gallium-drivers',
+   type : 'array',
+diff --git a/src/gallium/drivers/zink/zink_instance.py b/src/gallium/drivers/zink/zink_instance.py
+index 234d0ec..3b4e9bd 100755
+--- a/src/gallium/drivers/zink/zink_instance.py
++++ b/src/gallium/drivers/zink/zink_instance.py
+@@ -45,6 +45,7 @@ EXTENSIONS = [
+         nonstandard=True),
+     Extension("VK_KHR_surface"),
+     Extension("VK_EXT_headless_surface"),
++    Extension("VK_KHR_display"),
+     Extension("VK_KHR_wayland_surface"),
+     Extension("VK_KHR_xcb_surface"),
+     Extension("VK_KHR_win32_surface"),
+diff --git a/src/gallium/drivers/zink/zink_kopper.c b/src/gallium/drivers/zink/zink_kopper.c
+index 8eb7f91..a2574d7 100644
+--- a/src/gallium/drivers/zink/zink_kopper.c
++++ b/src/gallium/drivers/zink/zink_kopper.c
+@@ -82,11 +82,73 @@ init_dt_type(struct kopper_displaytarget *cdt)
+       cdt->type = KOPPER_WIN32;
+       break;
+ #endif
++   case VK_STRUCTURE_TYPE_DISPLAY_SURFACE_CREATE_INFO_KHR:
++      cdt->type = KOPPER_DISPLAY;
++      break;
++   case VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT:
++      cdt->type = KOPPER_HEADLESS;
++      break;
+    default:
+       UNREACHABLE("unsupported!");
+    }
+ }
+ 
++/* The first display's mode at the refresh rate asked for (bos.padding[1], mHz; 0 or none
++ * matching: the highest), on its plane 0, the size of the mode. */
++static VkResult
++kopper_create_display_surface(struct zink_screen *screen, struct kopper_displaytarget *cdt,
++                              VkSurfaceKHR *surface)
++{
++   uint32_t count = 1;
++   VkDisplayPropertiesKHR display;
++   VkResult error = VKSCR(GetPhysicalDeviceDisplayPropertiesKHR)(screen->pdev, &count, &display);
++   if (error < 0)
++      return error;
++   if (!count) {
++      mesa_loge("zink: no display to present to");
++      return VK_ERROR_INITIALIZATION_FAILED;
++   }
++
++   uint32_t num_modes = 0;
++   error = VKSCR(GetDisplayModePropertiesKHR)(screen->pdev, display.display, &num_modes, NULL);
++   if (error < 0 || !num_modes)
++      return error < 0 ? error : VK_ERROR_INITIALIZATION_FAILED;
++   VkDisplayModePropertiesKHR *modes = malloc(num_modes * sizeof(*modes));
++   if (!modes)
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
++   error = VKSCR(GetDisplayModePropertiesKHR)(screen->pdev, display.display, &num_modes, modes);
++   if (error < 0) {
++      free(modes);
++      return error;
++   }
++
++   const uint32_t want = (uint32_t)cdt->info.bos.padding[1];
++   unsigned best = 0;
++   for (unsigned i = 1; i < num_modes; i++) {
++      const uint32_t r = modes[i].parameters.refreshRate, b = modes[best].parameters.refreshRate;
++      const bool fits = want && r == want, best_fits = want && b == want;
++      if (best_fits)
++         break;
++      if (fits || r > b)
++         best = i;
++   }
++   VkDisplaySurfaceCreateInfoKHR dsci = {
++      .sType = VK_STRUCTURE_TYPE_DISPLAY_SURFACE_CREATE_INFO_KHR,
++      .displayMode = modes[best].displayMode,
++      .planeIndex = 0,
++      .planeStackIndex = 0,
++      .transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
++      .globalAlpha = 1.0f,
++      .alphaMode = VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR,
++      .imageExtent = modes[best].parameters.visibleRegion,
++   };
++   mesa_logi("zink: presenting on display \"%s\", %ux%u at %u mHz",
++             display.displayName ? display.displayName : "",
++             dsci.imageExtent.width, dsci.imageExtent.height, modes[best].parameters.refreshRate);
++   free(modes);
++   return VKSCR(CreateDisplayPlaneSurfaceKHR)(screen->instance, &dsci, NULL, surface);
++}
++
+ static VkSurfaceKHR
+ kopper_CreateSurface(struct zink_screen *screen, struct kopper_displaytarget *cdt)
+ {
+@@ -121,6 +183,16 @@ kopper_CreateSurface(struct zink_screen *screen, struct kopper_displaytarget *cd
+       break;
+    }
+ #endif
++   case VK_STRUCTURE_TYPE_DISPLAY_SURFACE_CREATE_INFO_KHR:
++      error = kopper_create_display_surface(screen, cdt, &surface);
++      break;
++   case VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT: {
++      VkHeadlessSurfaceCreateInfoEXT hsci = {
++         .sType = VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT,
++      };
++      error = VKSCR(CreateHeadlessSurfaceEXT)(screen->instance, &hsci, NULL, &surface);
++      break;
++   }
+    default:
+       UNREACHABLE("unsupported!");
+    }
+@@ -237,6 +309,10 @@ find_dt_entry(struct zink_screen *screen, const struct kopper_displaytarget *cdt
+       break;
+    }
+ #endif
++   case KOPPER_DISPLAY:
++   case KOPPER_HEADLESS:
++      he = _mesa_hash_table_search(&screen->dts, (void *)cdt->info.bos.padding[0]);
++      break;
+    default:
+       UNREACHABLE("unsupported!");
+    }
+@@ -315,6 +391,7 @@ kopper_CreateSwapchain(struct zink_screen *screen, struct kopper_displaytarget *
+    switch (cdt->type) {
+    case KOPPER_X11:
+    case KOPPER_WIN32:
++   case KOPPER_DISPLAY:
+       /* With Xcb, minImageExtent, maxImageExtent, and currentExtent must always equal the window size.
+        * ...
+        * Due to above restrictions, it is only possible to create a new swapchain on this
+@@ -334,6 +411,7 @@ kopper_CreateSwapchain(struct zink_screen *screen, struct kopper_displaytarget *
+       }
+       break;
+    case KOPPER_WAYLAND:
++   case KOPPER_HEADLESS:
+       /* On Wayland, currentExtent is the special value (0xFFFFFFFF, 0xFFFFFFFF), indicating that the
+        * surface size will be determined by the extent of a swapchain targeting the surface. Whatever the
+        * application sets a swapchain’s imageExtent to will be the size of the window, after the first image is
+@@ -446,6 +524,8 @@ zink_kopper_displaytarget_create(struct zink_screen *screen, unsigned tex_usage,
+             break;
+          case KOPPER_WAYLAND:
+          case KOPPER_WIN32:
++         case KOPPER_DISPLAY:
++         case KOPPER_HEADLESS:
+             _mesa_hash_table_init(&screen->dts, screen, _mesa_hash_pointer, _mesa_key_pointer_equal);
+             break;
+          default:
+@@ -518,6 +598,10 @@ zink_kopper_displaytarget_create(struct zink_screen *screen, unsigned tex_usage,
+       break;
+    }
+ #endif
++   case KOPPER_DISPLAY:
++   case KOPPER_HEADLESS:
++      _mesa_hash_table_insert(&screen->dts, (void *)cdt->info.bos.padding[0], cdt);
++      break;
+    default:
+       UNREACHABLE("unsupported!");
+    }
+@@ -1112,6 +1196,12 @@ zink_kopper_update(struct pipe_screen *pscreen, struct pipe_resource *pres, int
+    if (!res->obj->dt)
+       return false;
+    struct kopper_displaytarget *cdt = res->obj->dt;
++   if (cdt->type == KOPPER_DISPLAY && cdt->swapchain) {
++      /* a display's size is its mode's, whatever the drawable was created with */
++      *w = cdt->swapchain->scci.imageExtent.width;
++      *h = cdt->swapchain->scci.imageExtent.height;
++      return true;
++   }
+    if (cdt->type != KOPPER_X11) {
+       *w = res->base.b.width0;
+       *h = res->base.b.height0;
+diff --git a/src/gallium/drivers/zink/zink_kopper.h b/src/gallium/drivers/zink/zink_kopper.h
+index d1971ec..b220907 100644
+--- a/src/gallium/drivers/zink/zink_kopper.h
++++ b/src/gallium/drivers/zink/zink_kopper.h
+@@ -74,7 +74,12 @@ struct kopper_swapchain {
+ enum kopper_type {
+    KOPPER_X11,
+    KOPPER_WAYLAND,
+-   KOPPER_WIN32
++   KOPPER_WIN32,
++   /* A VK_KHR_display plane (a console's video out); the loader's bos.padding[0] is its key and
++    * padding[1] the refresh rate it prefers, in mHz (0: the highest). */
++   KOPPER_DISPLAY,
++   /* VK_EXT_headless_surface (tests); bos.padding[0] is its key. */
++   KOPPER_HEADLESS,
+ };
+ 
+ struct kopper_displaytarget
+diff --git a/src/gallium/drivers/zink/zink_public.h b/src/gallium/drivers/zink/zink_public.h
+index c2fe873..bd2895c 100644
+--- a/src/gallium/drivers/zink/zink_public.h
++++ b/src/gallium/drivers/zink/zink_public.h
+@@ -29,6 +29,12 @@ struct renderonly;
+ struct sw_winsys;
+ struct pipe_screen_config;
+ 
++/* For a program with its Vulkan driver linked in: vkGetInstanceProcAddr (or a driver's
++ * vk_icdGetInstanceProcAddr) to use instead of opening the Vulkan loader. Call before the first
++ * screen is created. */
++void
++zink_set_vulkan_entry(void *get_instance_proc_addr);
++
+ struct pipe_screen *
+ zink_create_screen(struct sw_winsys *winsys, const struct pipe_screen_config *config);
+ 
+diff --git a/src/gallium/drivers/zink/zink_screen.c b/src/gallium/drivers/zink/zink_screen.c
+index c11c6a2..b7714f5 100644
+--- a/src/gallium/drivers/zink/zink_screen.c
++++ b/src/gallium/drivers/zink/zink_screen.c
+@@ -80,6 +80,15 @@ bool zink_tracing = false;
+ #endif
+ #endif
+ 
++/* Set by a program that links its Vulkan driver statically (no loader library to open). */
++static PFN_vkGetInstanceProcAddr zink_static_vk_gipa;
++
++void
++zink_set_vulkan_entry(void *get_instance_proc_addr)
++{
++   zink_static_vk_gipa = (PFN_vkGetInstanceProcAddr)get_instance_proc_addr;
++}
++
+ #ifdef __APPLE__
+ #include "MoltenVK/mvk_vulkan.h"
+ // Source of MVK_VERSION
+@@ -3422,6 +3431,12 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
+ 
+    u_trace_state_init();
+ 
++   if (zink_static_vk_gipa) {
++      /* Vulkan is linked into the program (no loader to open): the device's entry point comes
++       * from the instance once there is one. */
++      screen->vk_GetInstanceProcAddr = zink_static_vk_gipa;
++      goto have_entry;
++   }
+    screen->loader_lib = util_dl_open(VK_LIBNAME);
+    if (!screen->loader_lib) {
+       if (!screen->driver_name_is_inferred)
+@@ -3437,6 +3452,7 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
+          mesa_loge("ZINK: failed to get proc address");
+       goto fail;
+    }
++have_entry:
+ 
+    if (config) {
+       driParseConfigFiles(config->options, config->options_info,
+@@ -3463,6 +3479,14 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
+    screen->instance = instance;
+    screen->instance_info = &instance_info;
+    simple_mtx_unlock(&instance_lock);
++   if (!screen->vk_GetDeviceProcAddr) {
++      screen->vk_GetDeviceProcAddr =
++         (PFN_vkGetDeviceProcAddr)screen->vk_GetInstanceProcAddr(instance, "vkGetDeviceProcAddr");
++      if (!screen->vk_GetDeviceProcAddr) {
++         mesa_loge("ZINK: the linked Vulkan has no vkGetDeviceProcAddr");
++         goto fail;
++      }
++   }
+ 
+    if (zink_debug & ZINK_DEBUG_VALIDATION) {
+       if (!screen->instance_info->have_layer_KHRONOS_validation &&
+diff --git a/src/gallium/frontends/ps5gl/meson.build b/src/gallium/frontends/ps5gl/meson.build
+new file mode 100644
+index 0000000..16853a7
+--- /dev/null
++++ b/src/gallium/frontends/ps5gl/meson.build
+@@ -0,0 +1,14 @@
++# Copyright (C) 2026 Press5elect
++# SPDX-License-Identifier: MIT
++
++inc_ps5gl = include_directories('.')
++
++libps5gl_frontend = static_library(
++  'ps5gl_frontend',
++  files('ps5gl.c', 'ps5gl.h'),
++  include_directories : [
++    inc_include, inc_src, inc_mesa, inc_gallium, inc_gallium_aux, inc_gallium_drivers,
++  ],
++  gnu_symbol_visibility : 'hidden',
++  dependencies : [idep_mesautil, idep_vulkan_wsi_headers],
++)
+diff --git a/src/gallium/frontends/ps5gl/ps5gl.c b/src/gallium/frontends/ps5gl/ps5gl.c
+new file mode 100644
+index 0000000..b848a0f
+--- /dev/null
++++ b/src/gallium/frontends/ps5gl/ps5gl.c
+@@ -0,0 +1,361 @@
++/*
++ * ps5gl: OpenGL ES through Zink for a program with no window system. See ps5gl.h.
++ *
++ * Built on the same pieces as the DRI frontend's Zink path (frontends/dri/kopper.c): the colour
++ * buffer of a window surface is a Zink swapchain ("kopper" display target), the depth/stencil
++ * buffer an ordinary resource its size, and a swap is a flush and a present.
++ *
++ * Copyright (C) 2026 Press5elect
++ * SPDX-License-Identifier: MIT
++ */
++#include "ps5gl.h"
++
++#include "frontend/api.h"
++#include "kopper_interface.h"
++#include "pipe/p_context.h"
++#include "pipe/p_screen.h"
++#include "util/simple_mtx.h"
++#include "util/u_atomic.h"
++#include "util/u_inlines.h"
++#include "util/u_memory.h"
++#include "util/log.h"
++#include "zink/zink_kopper.h"
++#include "zink/zink_public.h"
++
++#include "glapi/glapi/glapi.h"
++#include "main/glthread.h"
++#include "main/mtypes.h"
++#include "state_tracker/st_context.h"
++
++#include <string.h>
++
++struct ps5gl_surface {
++   struct pipe_frontend_drawable base;  /* first: the state tracker hands this back */
++   struct st_visual visual;
++   struct kopper_loader_info info;
++   enum ps5gl_surface_kind kind;
++   unsigned width, height;
++   simple_mtx_t lock;                   /* contexts on several threads validate one surface */
++   struct pipe_resource *textures[ST_ATTACHMENT_COUNT];
++   struct pipe_fence_handle *throttle_fence;
++   bool dead;                           /* the swapchain is gone: made again at the next validate */
++};
++
++struct ps5gl_context {
++   struct st_context *st;
++   struct ps5gl_surface *surface;
++};
++
++static struct {
++   struct pipe_frontend_screen base;
++   struct st_config_options options;
++   int es_version;
++   uint32_t next_id;
++} g;
++
++static int
++ps5gl_get_param(struct pipe_frontend_screen *fscreen, enum st_manager_param param)
++{
++   return 0;
++}
++
++bool
++ps5gl_init(void *get_instance_proc_addr)
++{
++   if (g.base.screen)
++      return true;
++   if (get_instance_proc_addr)
++      zink_set_vulkan_entry(get_instance_proc_addr);
++   struct pipe_screen *screen = zink_create_screen(NULL, NULL);
++   if (!screen) {
++      mesa_loge("ps5gl: Zink found no Vulkan device");
++      return false;
++   }
++   g.base.screen = screen;
++   g.base.get_param = ps5gl_get_param;
++   int core, compat, es1;
++   st_api_query_versions(&g.base, &g.options, &core, &compat, &es1, &g.es_version);
++   mesa_logi("ps5gl: %s, OpenGL ES %d.%d", screen->get_name(screen), g.es_version / 10,
++             g.es_version % 10);
++   return true;
++}
++
++void
++ps5gl_shutdown(void)
++{
++   if (!g.base.screen)
++      return;
++   st_screen_destroy(&g.base);
++   g.base.screen->destroy(g.base.screen);
++   memset(&g, 0, sizeof(g));
++}
++
++/* ---- surfaces ---------------------------------------------------------------------------- */
++
++static void
++release_textures(struct ps5gl_surface *s)
++{
++   for (unsigned i = 0; i < ST_ATTACHMENT_COUNT; i++)
++      pipe_resource_reference(&s->textures[i], NULL);
++}
++
++/* The swapchain colour buffer first (its size is the surface's), then the rest at that size.
++ * Caller holds the lock. */
++static void
++allocate_textures(struct ps5gl_surface *s, unsigned mask)
++{
++   struct pipe_screen *screen = g.base.screen;
++   if (s->dead) {
++      release_textures(s);
++      s->dead = false;
++   }
++   mask |= ST_ATTACHMENT_BACK_LEFT_MASK;
++   for (int pass = 0; pass < 2; pass++) {
++      struct pipe_resource templ;
++      memset(&templ, 0, sizeof(templ));
++      templ.target = PIPE_TEXTURE_2D;
++      templ.width0 = s->width;
++      templ.height0 = s->height;
++      templ.depth0 = 1;
++      templ.array_size = 1;
++
++      if (!s->textures[ST_ATTACHMENT_BACK_LEFT]) {
++         templ.format = s->visual.color_format;
++         templ.bind = PIPE_BIND_RENDER_TARGET | PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_DISPLAY_TARGET;
++         s->textures[ST_ATTACHMENT_BACK_LEFT] =
++            screen->resource_create_drawable(screen, &templ, &s->info);
++         if (!s->textures[ST_ATTACHMENT_BACK_LEFT]) {
++            mesa_loge("ps5gl: could not create the swapchain");
++            return;
++         }
++         /* A display's size is its mode's: if it differs from the one asked for, the
++          * colour buffer is made again at the right size (once). */
++         int w = s->width, h = s->height;
++         zink_kopper_update(screen, s->textures[ST_ATTACHMENT_BACK_LEFT], &w, &h);
++         if ((unsigned)w != s->width || (unsigned)h != s->height) {
++            mesa_logi("ps5gl: surface is %dx%d", w, h);
++            s->width = w;
++            s->height = h;
++            release_textures(s);
++            if (pass == 0)
++               continue;
++         }
++      }
++      break;
++   }
++   if ((mask & ST_ATTACHMENT_DEPTH_STENCIL_MASK) && !s->textures[ST_ATTACHMENT_DEPTH_STENCIL]) {
++      struct pipe_resource templ;
++      memset(&templ, 0, sizeof(templ));
++      templ.target = PIPE_TEXTURE_2D;
++      templ.width0 = s->width;
++      templ.height0 = s->height;
++      templ.depth0 = 1;
++      templ.array_size = 1;
++      templ.format = s->visual.depth_stencil_format;
++      templ.bind = PIPE_BIND_DEPTH_STENCIL | PIPE_BIND_DISPLAY_TARGET;
++      s->textures[ST_ATTACHMENT_DEPTH_STENCIL] = screen->resource_create(screen, &templ);
++   }
++}
++
++static bool
++ps5gl_validate(struct st_context *st, struct pipe_frontend_drawable *drawable,
++               const enum st_attachment_type *statts, unsigned count,
++               struct pipe_resource **out, struct pipe_resource **resolve)
++{
++   struct ps5gl_surface *s = (struct ps5gl_surface *)drawable;
++   unsigned mask = 0;
++   for (unsigned i = 0; i < count; i++)
++      mask |= 1u << statts[i];
++
++   simple_mtx_lock(&s->lock);
++   bool missing = s->dead;
++   for (unsigned i = 0; i < count; i++)
++      missing |= statts[i] != ST_ATTACHMENT_FRONT_LEFT && !s->textures[statts[i]];
++   if (missing)
++      allocate_textures(s, mask);
++   if (out) {
++      for (unsigned i = 0; i < count; i++)
++         pipe_resource_reference(&out[i], s->textures[statts[i]]);
++   }
++   simple_mtx_unlock(&s->lock);
++   return true;
++}
++
++static bool
++ps5gl_flush_front(struct st_context *st, struct pipe_frontend_drawable *drawable,
++                  enum st_attachment_type statt)
++{
++   /* Single-buffered drawing is not offered (the visual has no front buffer). */
++   return true;
++}
++
++struct ps5gl_surface *
++ps5gl_create_surface(const struct ps5gl_surface_desc *desc)
++{
++   if (!g.base.screen)
++      return NULL;
++   struct ps5gl_surface *s = CALLOC_STRUCT(ps5gl_surface);
++   if (!s)
++      return NULL;
++   simple_mtx_init(&s->lock, mtx_plain);
++   s->kind = desc->kind;
++   s->width = desc->width ? desc->width : 1920;
++   s->height = desc->height ? desc->height : 1080;
++
++   s->visual.buffer_mask = ST_ATTACHMENT_BACK_LEFT_MASK | ST_ATTACHMENT_DEPTH_STENCIL_MASK;
++   s->visual.color_format = PIPE_FORMAT_BGRA8888_UNORM;
++   s->visual.depth_stencil_format = PIPE_FORMAT_Z24_UNORM_S8_UINT;
++   s->visual.samples = 0;
++
++   s->info.bos.sType = desc->kind == PS5GL_SURFACE_DISPLAY
++                          ? VK_STRUCTURE_TYPE_DISPLAY_SURFACE_CREATE_INFO_KHR
++                          : VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT;
++   s->info.bos.padding[0] = (intptr_t)s;            /* the display target's key */
++   s->info.bos.padding[1] = (intptr_t)desc->refresh_mhz;
++   s->info.has_alpha = 0;
++   s->info.present_opaque = true;
++   s->info.initial_swap_interval = desc->swap_interval;
++
++   s->base.visual = &s->visual;
++   s->base.fscreen = &g.base;
++   s->base.ID = p_atomic_inc_return(&g.next_id);
++   s->base.stamp = 1;
++   s->base.validate = ps5gl_validate;
++   s->base.flush_front = ps5gl_flush_front;
++   return s;
++}
++
++void
++ps5gl_surface_size(const struct ps5gl_surface *s, unsigned *width, unsigned *height)
++{
++   *width = s->width;
++   *height = s->height;
++}
++
++void
++ps5gl_destroy_surface(struct ps5gl_surface *s)
++{
++   if (!s)
++      return;
++   st_api_destroy_drawable(&s->base);
++   if (s->throttle_fence)
++      g.base.screen->fence_reference(g.base.screen, &s->throttle_fence, NULL);
++   release_textures(s);
++   simple_mtx_destroy(&s->lock);
++   FREE(s);
++}
++
++/* ---- contexts ---------------------------------------------------------------------------- */
++
++struct ps5gl_context *
++ps5gl_create_context(int major, int minor, struct ps5gl_context *share)
++{
++   if (!g.base.screen)
++      return NULL;
++   if (major * 10 + minor > g.es_version) {
++      mesa_loge("ps5gl: OpenGL ES %d.%d asked for, %d.%d offered", major, minor,
++                g.es_version / 10, g.es_version % 10);
++      return NULL;
++   }
++   struct ps5gl_context *c = CALLOC_STRUCT(ps5gl_context);
++   if (!c)
++      return NULL;
++
++   struct st_context_attribs attribs;
++   memset(&attribs, 0, sizeof(attribs));
++   attribs.profile = API_OPENGLES2;
++   attribs.major = major;
++   attribs.minor = minor;
++   attribs.options = g.options;
++   attribs.visual.buffer_mask = ST_ATTACHMENT_BACK_LEFT_MASK | ST_ATTACHMENT_DEPTH_STENCIL_MASK;
++   attribs.visual.color_format = PIPE_FORMAT_BGRA8888_UNORM;
++   attribs.visual.depth_stencil_format = PIPE_FORMAT_Z24_UNORM_S8_UINT;
++
++   enum st_context_error err = ST_CONTEXT_SUCCESS;
++   c->st = st_api_create_context(&g.base, &attribs, &err, share ? share->st : NULL);
++   if (!c->st) {
++      mesa_loge("ps5gl: could not create a context (%d)", err);
++      FREE(c);
++      return NULL;
++   }
++   c->st->frontend_context = c;
++   return c;
++}
++
++void
++ps5gl_destroy_context(struct ps5gl_context *c)
++{
++   if (!c)
++      return;
++   struct st_context *cur = st_api_get_current();
++   if (cur == c->st)
++      st_api_make_current(NULL, NULL, NULL);
++   st_destroy_context(c->st);
++   FREE(c);
++}
++
++bool
++ps5gl_make_current(struct ps5gl_context *c, struct ps5gl_surface *s)
++{
++   if (!c)
++      return st_api_make_current(NULL, NULL, NULL);
++   c->surface = s;
++   return st_api_make_current(c->st, s ? &s->base : NULL, s ? &s->base : NULL);
++}
++
++static void
++before_flush(void *data)
++{
++   struct ps5gl_context *c = data;
++   struct pipe_resource *back = c->surface->textures[ST_ATTACHMENT_BACK_LEFT];
++   if (back)
++      c->st->pipe->flush_resource(c->st->pipe, back);
++}
++
++bool
++ps5gl_swap_buffers(struct ps5gl_surface *s)
++{
++   struct st_context *st = st_api_get_current();
++   if (!st || !s)
++      return false;
++   struct ps5gl_context *c = st->frontend_context;
++   struct pipe_screen *screen = g.base.screen;
++
++   _mesa_glthread_finish(st->ctx);
++   struct pipe_resource *back = NULL;
++   simple_mtx_lock(&s->lock);
++   pipe_resource_reference(&back, s->textures[ST_ATTACHMENT_BACK_LEFT]);
++   simple_mtx_unlock(&s->lock);
++   if (!back)
++      return false;
++
++   /* Flush the frame (the colour buffer readied for presenting just before), keep at most one
++    * frame queued behind the GPU, then present. */
++   struct pipe_fence_handle *fence = NULL;
++   st_context_flush(st, ST_FLUSH_END_OF_FRAME, &fence, before_flush, c);
++   if (s->throttle_fence) {
++      screen->fence_finish(screen, NULL, s->throttle_fence, OS_TIMEOUT_INFINITE);
++      screen->fence_reference(screen, &s->throttle_fence, NULL);
++   }
++   s->throttle_fence = fence;
++
++   screen->flush_frontbuffer(screen, st->pipe, back, 0, 0, s, 0, NULL);
++   bool ok = zink_kopper_check(back);
++   if (!ok) {
++      mesa_loge("ps5gl: the swapchain was lost; making it again");
++      simple_mtx_lock(&s->lock);
++      s->dead = true;
++      simple_mtx_unlock(&s->lock);
++   }
++   pipe_resource_reference(&back, NULL);
++   /* every context drawing to this surface looks at its buffers again */
++   p_atomic_inc(&s->base.stamp);
++   st_context_invalidate_state(st, ST_INVALIDATE_FB_STATE);
++   return ok;
++}
++
++void *
++ps5gl_get_proc_address(const char *name)
++{
++   return (void *)_mesa_glapi_get_proc_address(name);
++}
+diff --git a/src/gallium/frontends/ps5gl/ps5gl.h b/src/gallium/frontends/ps5gl/ps5gl.h
+new file mode 100644
+index 0000000..5ee10d6
+--- /dev/null
++++ b/src/gallium/frontends/ps5gl/ps5gl.h
+@@ -0,0 +1,59 @@
++/*
++ * ps5gl: OpenGL ES through Zink for a program with no window system - a console's display
++ * (VK_KHR_display) or, for tests, a headless surface. Everything is linked into the program;
++ * Vulkan comes from the driver linked beside it (or, on a PC, the system's loader).
++ *
++ * Copyright (C) 2026 Press5elect
++ * SPDX-License-Identifier: MIT
++ */
++#ifndef PS5GL_H
++#define PS5GL_H
++
++#include <stdbool.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++enum ps5gl_surface_kind {
++   PS5GL_SURFACE_DISPLAY = 0,   /* the first display's mode; its size is the mode's */
++   PS5GL_SURFACE_HEADLESS = 1,  /* VK_EXT_headless_surface, the size asked for */
++};
++
++struct ps5gl_surface_desc {
++   enum ps5gl_surface_kind kind;
++   unsigned width, height;      /* headless; a display's is its mode's */
++   unsigned refresh_mhz;        /* display: the refresh rate to pick (0: the highest) */
++   int swap_interval;           /* 1: wait for vertical blank (FIFO); 0: don't */
++};
++
++struct ps5gl_context;
++struct ps5gl_surface;
++
++/* get_instance_proc_addr: the linked driver's vkGetInstanceProcAddr (vk_icdGetInstanceProcAddr),
++ * or NULL to open the system's Vulkan loader. Creates the Zink screen. */
++bool ps5gl_init(void *get_instance_proc_addr);
++void ps5gl_shutdown(void);
++
++/* An OpenGL ES context of at least major.minor, sharing objects with share (or none). */
++struct ps5gl_context *ps5gl_create_context(int major, int minor, struct ps5gl_context *share);
++void ps5gl_destroy_context(struct ps5gl_context *ctx);
++
++/* A window surface: RGBA8 colour, 24-bit depth, 8-bit stencil, double-buffered. */
++struct ps5gl_surface *ps5gl_create_surface(const struct ps5gl_surface_desc *desc);
++void ps5gl_destroy_surface(struct ps5gl_surface *surface);
++/* The surface's size; for a display known once a context drew to it or was made current on it. */
++void ps5gl_surface_size(const struct ps5gl_surface *surface, unsigned *width, unsigned *height);
++
++/* ctx current on the calling thread, drawing to surface (may be NULL); NULL ctx releases. */
++bool ps5gl_make_current(struct ps5gl_context *ctx, struct ps5gl_surface *surface);
++/* Presents the calling thread's current context's frame on its surface. */
++bool ps5gl_swap_buffers(struct ps5gl_surface *surface);
++
++void *ps5gl_get_proc_address(const char *name);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/src/gallium/meson.build b/src/gallium/meson.build
+index 67011f5..af1108c 100644
+--- a/src/gallium/meson.build
++++ b/src/gallium/meson.build
+@@ -251,6 +251,13 @@ if with_platform_windows
+     subdir('targets/libgl-gdi')
+   endif
+ endif
++if get_option('gallium-ps5gl')
++  if not with_gallium_zink
++    error('gallium-ps5gl needs the zink gallium driver')
++  endif
++  subdir('frontends/ps5gl')
++  subdir('targets/ps5gl')
++endif
+ if with_swrast_vk
+   subdir('frontends/lavapipe')
+   subdir('targets/lavapipe')
+diff --git a/src/gallium/targets/ps5gl/meson.build b/src/gallium/targets/ps5gl/meson.build
+new file mode 100644
+index 0000000..7478d41
+--- /dev/null
++++ b/src/gallium/targets/ps5gl/meson.build
+@@ -0,0 +1,24 @@
++# Copyright (C) 2026 Press5elect
++# SPDX-License-Identifier: MIT
++#
++# libps5gl.a: the frontend with the GL state tracker, GLSL, Zink and the glapi. A program links
++# it with the libraries listed in libps5gl.libs (written next to it), whole: it brings its own
++# Vulkan driver, or the system's loader.
++
++libps5gl = static_library(
++  'ps5gl',
++  link_whole : [libps5gl_frontend],
++  link_with : [libmesa, libglsl, libgallium, libglapi, libws_null],
++  dependencies : [idep_nir, idep_mesautil, driver_zink, idep_xmlconfig],
++)
++
++# A test that draws through ps5gl on a headless surface and checks the pixels: it is also how the
++# list of everything ps5gl needs at link time is known (its link line).
++ps5gl_test = executable(
++  'ps5gl-test',
++  files('ps5gl_test.c'),
++  include_directories : [inc_include, inc_src, include_directories('../../frontends/ps5gl')],
++  link_with : [libps5gl],
++  dependencies : [idep_nir, idep_mesautil, driver_zink, idep_xmlconfig, dep_thread, dep_dl],
++  build_by_default : true,
++)
+diff --git a/src/gallium/targets/ps5gl/ps5gl_test.c b/src/gallium/targets/ps5gl/ps5gl_test.c
+new file mode 100644
+index 0000000..6e6981c
+--- /dev/null
++++ b/src/gallium/targets/ps5gl/ps5gl_test.c
+@@ -0,0 +1,90 @@
++/*
++ * ps5gl-test: clears and draws through ps5gl on a headless surface, reads the pixels back and
++ * checks them; presents a few frames. Exit status 0 when everything matched.
++ *
++ * Copyright (C) 2026 Press5elect
++ * SPDX-License-Identifier: MIT
++ */
++#include "ps5gl.h"
++
++#include <GLES3/gl3.h>
++#include <stdio.h>
++#include <string.h>
++
++#define GETPROC(type, name) type p##name = (type)ps5gl_get_proc_address(#name)
++
++static int
++check(const char *what, const unsigned char *px, const unsigned char *want)
++{
++   if (memcmp(px, want, 4) == 0)
++      return 0;
++   fprintf(stderr, "ps5gl-test: %s: %u %u %u %u, expected %u %u %u %u\n", what, px[0], px[1],
++           px[2], px[3], want[0], want[1], want[2], want[3]);
++   return 1;
++}
++
++int
++main(void)
++{
++   if (!ps5gl_init(NULL))
++      return 2;
++   struct ps5gl_surface_desc desc = {PS5GL_SURFACE_HEADLESS, 320, 240, 0, 0};
++   struct ps5gl_surface *surface = ps5gl_create_surface(&desc);
++   struct ps5gl_context *ctx = ps5gl_create_context(3, 0, NULL);
++   struct ps5gl_context *shared = ps5gl_create_context(3, 0, ctx);
++   if (!surface || !ctx || !shared || !ps5gl_make_current(ctx, surface))
++      return 3;
++
++   GETPROC(PFNGLGETSTRINGPROC, glGetString);
++   GETPROC(PFNGLCLEARCOLORPROC, glClearColor);
++   GETPROC(PFNGLCLEARPROC, glClear);
++   GETPROC(PFNGLREADPIXELSPROC, glReadPixels);
++   GETPROC(PFNGLENABLEPROC, glEnable);
++   GETPROC(PFNGLDISABLEPROC, glDisable);
++   GETPROC(PFNGLSCISSORPROC, glScissor);
++   GETPROC(PFNGLFINISHPROC, glFinish);
++   GETPROC(PFNGLGETERRORPROC, glGetError);
++   printf("ps5gl-test: %s / %s / %s\n", pglGetString(GL_VENDOR), pglGetString(GL_RENDERER),
++          pglGetString(GL_VERSION));
++
++   int bad = 0;
++   unsigned char px[4];
++   for (int frame = 0; frame < 4; frame++) {
++      unsigned char red = (unsigned char)(64 * frame);
++      pglClearColor(red / 255.0f, 0.5f, 1.0f, 1.0f);
++      pglClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
++      pglEnable(GL_SCISSOR_TEST);
++      pglScissor(10, 10, 20, 20);
++      pglClearColor(0.0f, 1.0f, 0.0f, 1.0f);
++      pglClear(GL_COLOR_BUFFER_BIT);
++      pglDisable(GL_SCISSOR_TEST);
++      pglReadPixels(100, 100, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
++      const unsigned char want_bg[4] = {red, 128, 255, 255};
++      bad += check("background", px, want_bg);
++      pglReadPixels(15, 15, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
++      const unsigned char want_box[4] = {0, 255, 0, 255};
++      bad += check("scissored clear", px, want_box);
++      if (!ps5gl_swap_buffers(surface)) {
++         fprintf(stderr, "ps5gl-test: swap %d failed\n", frame);
++         bad++;
++      }
++   }
++   /* the shared context sees the main one's objects and draws to the same surface */
++   ps5gl_make_current(NULL, NULL);
++   if (!ps5gl_make_current(shared, surface))
++      bad++;
++   pglClearColor(1.0f, 0.0f, 0.0f, 1.0f);
++   pglClear(GL_COLOR_BUFFER_BIT);
++   pglReadPixels(1, 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
++   const unsigned char want_red[4] = {255, 0, 0, 255};
++   bad += check("shared context", px, want_red);
++   bad += pglGetError() != GL_NO_ERROR;
++   ps5gl_swap_buffers(surface);
++   ps5gl_make_current(NULL, NULL);
++   ps5gl_destroy_context(shared);
++   ps5gl_destroy_context(ctx);
++   ps5gl_destroy_surface(surface);
++   ps5gl_shutdown();
++   printf("ps5gl-test: %s\n", bad ? "FAILED" : "passed");
++   return bad ? 1 : 0;
++}
+-- 
+2.43.0
+

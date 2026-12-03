@@ -1,0 +1,58 @@
+From e34ae02463e33cdaf93dabf07802e259bc8ce160 Mon Sep 17 00:00:00 2001
+From: Mihawk <163614687+mihawk-99@users.noreply.github.com>
+Date: Mon, 28 Sep 2026 13:08:14 -0400
+Subject: [PATCH] PS5: the code cache in the console's executable memory
+
+On the PS5 a JIT's code lives in direct memory the payload SDK fork's
+platform layer maps read-write-execute (ps5platform/exec.h). Anonymous
+memory comes from the title's flexible pool (403 MiB), which a code cache
+per emulated core (128 MiB each) exhausts: Azahar's core threw
+Xbyak::Error as it started its CPUs.
+---
+ src/dynarmic/backend/x64/block_of_code.cpp | 23 +++++++++++++++++++++-
+ 1 file changed, 22 insertions(+), 1 deletion(-)
+
+diff --git a/src/dynarmic/backend/x64/block_of_code.cpp b/src/dynarmic/backend/x64/block_of_code.cpp
+index 22d9868f..868e7fee 100644
+--- a/src/dynarmic/backend/x64/block_of_code.cpp
++++ b/src/dynarmic/backend/x64/block_of_code.cpp
+@@ -21,6 +21,9 @@
+ #include <array>
+ #include <cstring>
+ 
++#ifdef __PROSPERO__
++#    include <ps5platform/exec.h>
++#endif
+ #include <mcl/assert.hpp>
+ #include <mcl/bit/bit_field.hpp>
+ #include <xbyak/xbyak.h>
+@@ -59,7 +62,25 @@ constexpr size_t PRELUDE_COMMIT_SIZE = 16 * 1024 * 1024;
+ 
+ class CustomXbyakAllocator : public Xbyak::Allocator {
+ public:
+-#ifdef _WIN32
++#if defined(__PROSPERO__)
++    // The PS5 runs code from direct memory the payload SDK fork's platform layer
++    // maps read-write-execute (ps5platform/exec.h), placed within 2 GiB of this
++    // code. Anonymous memory is the title's small flexible pool, which a code
++    // cache a core (128 MiB by default) exhausts.
++    uint8_t* alloc(size_t size) override {
++        void* p = ps5_exec_allocate(size, reinterpret_cast<uintptr_t>(this));
++        if (p == nullptr) {
++            throw Xbyak::Error(Xbyak::ERR_CANT_ALLOC);
++        }
++        return static_cast<uint8_t*>(p);
++    }
++
++    void free(uint8_t* p) override {
++        ps5_exec_release(p);
++    }
++
++    bool useProtect() const override { return false; }
++#elif defined(_WIN32)
+     uint8_t* alloc(size_t size) override {
+         void* p = VirtualAlloc(nullptr, size, MEM_RESERVE, PAGE_READWRITE);
+         if (p == nullptr) {
+-- 
+2.43.0
+

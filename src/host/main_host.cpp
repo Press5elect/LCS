@@ -121,8 +121,10 @@ int main(int argc, char** argv) {
         s_frame.store(f);
         app::set_pad(pad);
         app::frame(ms > 100.f ? 100.f : ms);
-        gfx::present();
+        // The picture is read before it is presented: after a swap a swapchain's next image holds
+        // nothing yet.
         if (shot_every && f % shot_every == 0) screenshot(data + "/shots/frame" + std::to_string(f) + ".png");
+        gfx::present();
         if (f % 60 == 0) {
             double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             LOGI("host: %d frames, %.1f fps average", f, f / s);

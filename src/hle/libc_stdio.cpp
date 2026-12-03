@@ -126,10 +126,8 @@ std::string format(const char* fmt, ArgCursor& args) {
         case 'c': {
             u32 v = args.u32v();
             if (longs) {  // %lc: a wide character, written as UTF-8
-                char m[8];
-                std::mbstate_t st{};
-                size_t n = std::wcrtomb(m, wchar_t(v), &st);
-                if (n != size_t(-1)) out.append(m, n);
+                // the "C" locale, as the game's wcrtomb (libc_string.cpp): one byte up to 0xFF
+                if (v <= 0xFF) out += char(v);
             } else {
                 std::snprintf(spec, sizeof spec, "%sc", base.c_str());
                 std::snprintf(buf, sizeof buf, spec, int(v));
@@ -147,10 +145,7 @@ std::string format(const char* fmt, ArgCursor& args) {
                 for (gaddr w = s;; w += 4) {
                     u32 ch = mem::read<u32>(w);
                     if (!ch || (prec >= 0 && val.size() >= size_t(prec))) break;
-                    char m[8];
-                    std::mbstate_t st{};
-                    size_t n = std::wcrtomb(m, wchar_t(ch), &st);
-                    val.append(m, n == size_t(-1) ? 0 : n);
+                    if (ch <= 0xFF) val += char(ch);
                 }
             } else {
                 const char* hs = mem::str(s);

@@ -66,14 +66,31 @@ set(LCS_HLE_SOURCES
   src/game/app.cpp
 )
 
+# LCS_GFX: egl (the system's Mesa through EGL, off screen) or ps5gl (OpenGL ES on Zink on Vulkan,
+# the console's graphics path: LCS_PS5GL is the folder ps5/tools/ps5gl-archive.sh wrote).
+set(LCS_GFX egl CACHE STRING "egl or ps5gl")
+set(LCS_PS5GL "" CACHE PATH "ps5gl archive folder (LCS_GFX=ps5gl)")
+
 add_executable(gtalcs-host
   ${LCS_HLE_SOURCES}
   src/host/main_host.cpp
-  src/host/gfx_egl.cpp
   src/host/audio_host.cpp
 )
-target_link_libraries(gtalcs-host PRIVATE lcs_core miniz OpenAL::OpenAL EGL GLESv2 pthread)
+target_link_libraries(gtalcs-host PRIVATE lcs_core miniz OpenAL::OpenAL pthread)
 target_compile_definitions(gtalcs-host PRIVATE AL_LIBTYPE_STATIC)
+if(LCS_GFX STREQUAL "ps5gl")
+  if(NOT EXISTS "${LCS_PS5GL}/libps5gl_all.a")
+    message(FATAL_ERROR "LCS_GFX=ps5gl needs LCS_PS5GL (the folder ps5gl-archive.sh wrote)")
+  endif()
+  file(STRINGS "${LCS_PS5GL}/ps5gl.libs" ps5gl_libs)
+  target_sources(gtalcs-host PRIVATE src/gfx/gfx_ps5gl.cpp)
+  target_include_directories(gtalcs-host PRIVATE "${LCS_PS5GL}/include")
+  target_link_libraries(gtalcs-host PRIVATE
+    -Wl,--start-group "${LCS_PS5GL}/libps5gl_all.a" ${ps5gl_libs} -Wl,--end-group dl)
+else()
+  target_sources(gtalcs-host PRIVATE src/host/gfx_egl.cpp)
+  target_link_libraries(gtalcs-host PRIVATE EGL GLESv2)
+endif()
 
 # Checks the ETC1 decoder against the GL driver's ETC2 decoder (needs an ES 3.0 driver).
 add_executable(etc1-check tests/etc1_check.cpp src/hle/etc1.cpp)

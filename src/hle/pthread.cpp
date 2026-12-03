@@ -10,6 +10,10 @@
 #include <thread>
 #include <unordered_map>
 
+#if defined(__PROSPERO__)
+#include <ps5platform/fp.h>
+#endif
+
 namespace lcs::hle {
 
 namespace {
@@ -133,6 +137,9 @@ HLE(pthread_create) {
     mem::write<u32>(out, tid);
     LOGI("thread: %u starts at 0x%08x (stack %u KiB)", tid, start, stack / 1024);
     t->host = std::thread([t, tid, start, arg, stack] {
+#if defined(__PROSPERO__)
+        ps5_fp_ieee();  // a console thread starts flushing denormals; Android's do not
+#endif
         Cpu& cpu = Cpu::current();
         cpu.thread_id = tid;
         cpu.name = "t" + std::to_string(tid);

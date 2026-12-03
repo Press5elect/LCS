@@ -14,6 +14,7 @@ std::mutex g_lock;
 std::FILE* g_file = nullptr;
 std::atomic<bool> g_trace{false};
 const auto g_start = std::chrono::steady_clock::now();
+double g_flushed = 0;  // when the file was last flushed (seconds since start)
 
 const char* tag(Level lv) {
     switch (lv) {
@@ -49,10 +50,21 @@ void vwrite(Level lv, const char* fmt, va_list ap) {
     std::fprintf(stderr, "[%9.3f] %s %s\n", t, tag(lv), msg);
     if (g_file) {
         std::fprintf(g_file, "[%9.3f] %s %s\n", t, tag(lv), msg);
-        // Errors are flushed at once so a crash leaves them in the file; the rest is buffered to
-        // spare the console's storage.
-        if (lv == Level::Error) std::fflush(g_file);
+        // Errors and warnings are flushed at once, the rest at most once a second, so a crash
+        // leaves nearly everything in the file while the console's storage is spared a write a
+        // line.
+        if (lv >= Level::Warn || t - g_flushed >= 1.0) {
+            std::fflush(g_file);
+            g_flushed = t;
+        }
     }
+}
+
+void flush() {
+    double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_start).count();
+    std::lock_guard lk(g_lock);
+    if (g_file) std::fflush(g_file);
+    g_flushed = t;
 }
 
 void write(Level lv, const char* fmt, ...) {

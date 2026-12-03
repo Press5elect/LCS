@@ -27,6 +27,13 @@ for d in "${deps[@]}"; do
     git -C "$dir" cat-file -e "$rev^{commit}" 2>/dev/null || git -C "$dir" fetch -q origin
     git -C "$dir" checkout -q "$rev"
     git -C "$dir" submodule update -q --init --recursive
+    # The console's changes (ps5/patches/<name>/, each kept behind __PROSPERO__): applied once.
+    for patch in "$root"/ps5/patches/"$name"/*.patch; do
+        [[ -f $patch ]] || continue
+        if git -C "$dir" apply --reverse --check "$patch" 2>/dev/null; then continue; fi
+        git -C "$dir" apply "$patch"
+        echo "  $name: applied ${patch##*/}"
+    done
     echo "  $name at $(git -C "$dir" rev-parse --short=12 HEAD)"
 done
 exit $stale

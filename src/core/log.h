@@ -10,6 +10,7 @@ enum class Level { Trace, Info, Warn, Error };
 
 void open(const char* path);  // the boot log file; may be called again to move it
 void close();
+void flush();  // what is buffered, to the file (the main loop calls it every few seconds)
 void set_trace(bool on);
 bool trace_enabled();
 void write(Level lv, const char* fmt, ...) __attribute__((format(printf, 2, 3)));

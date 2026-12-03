@@ -13,7 +13,8 @@
 
 namespace lcs::hle {
 
-static_assert(sizeof(wchar_t) == 4, "the game's wchar_t is 32-bit, the host's must be too");
+// The game's wchar_t is 32-bit; the host's may not be (the console's is 16-bit), so the wide
+// functions work on u32 and never on the host's wchar_t.
 
 namespace {
 
@@ -128,10 +129,19 @@ HLE(isspace) { c.ret(std::isspace(int(A(c, 0)) & 0xFF) ? 1 : 0); }
 HLE(tolower) { s32 v = s32(A(c, 0)); c.ret(u32(v >= 'A' && v <= 'Z' ? v + 32 : v)); }
 
 // ---- wide characters (the "C" locale; the game's wchar_t is UTF-32) -------------------------------
-HLE(wcslen) { c.ret(u32(std::wcslen(P<wchar_t>(c, 0)))); }
-HLE(wmemcpy) { std::wmemcpy(P<wchar_t>(c, 0), P<wchar_t>(c, 1), A(c, 2)); }
-HLE(wmemmove) { std::wmemmove(P<wchar_t>(c, 0), P<wchar_t>(c, 1), A(c, 2)); }
-HLE(wmemset) { std::wmemset(P<wchar_t>(c, 0), wchar_t(A(c, 1)), A(c, 2)); }
+HLE(wcslen) {
+    const u32* s = P<u32>(c, 0);
+    u32 n = 0;
+    while (s[n]) ++n;
+    c.ret(n);
+}
+HLE(wmemcpy) { std::memcpy(P<u8>(c, 0), P<u8>(c, 1), size_t(A(c, 2)) * 4); }
+HLE(wmemmove) { std::memmove(P<u8>(c, 0), P<u8>(c, 1), size_t(A(c, 2)) * 4); }
+HLE(wmemset) {
+    u32* d = P<u32>(c, 0);
+    u32 v = A(c, 1), n = A(c, 2);
+    for (u32 i = 0; i < n; ++i) d[i] = v;
+}
 HLE(wmemcmp) {
     const u32* a = P<u32>(c, 0);
     const u32* b = P<u32>(c, 1);

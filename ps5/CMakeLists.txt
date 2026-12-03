@@ -1,0 +1,83 @@
+# PS5_GTALCS - the console title: the loader, the HLE and the console's platform code, built with
+# the payload SDK's toolchain and linked with RADV and ps5gl (OpenGL ES on Zink) by
+# tools/link-title.sh. ps5/tools/build.sh drives it.
+# Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
+cmake_minimum_required(VERSION 3.20)
+project(PS5_GTALCS_title C CXX)
+
+set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
+set(VENDOR ${ROOT}/vendor)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# No C++20 modules anywhere (OpenAL Soft would ask for a dependency scanner the SDK lacks)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+
+set(PS5_VULKAN_DIR "${ROOT}/../PS5_Vulkan" CACHE PATH "the PS5_Vulkan checkout (link recipe, packaging tool, libc.prx)")
+set(LCS_MESA "" CACHE PATH "the Mesa build folder ps5/tools/build-mesa.sh wrote (RADV and ps5gl)")
+set(LCS_BOOST_INCLUDE "" CACHE PATH "a folder holding boost/ (headers only), for Dynarmic")
+set(LCS_VERSION "test" CACHE STRING "the version the boot log names")
+
+add_compile_options(-O2 -g1 -ffunction-sections -fdata-sections -fno-omit-frame-pointer)
+
+# ---- Dynarmic, with the console's code cache (ps5/patches/dynarmic) -----------------------------------
+set(Boost_INCLUDE_DIR ${LCS_BOOST_INCLUDE})
+set(Boost_NO_SYSTEM_PATHS ON)
+set(DYNARMIC_TESTS OFF CACHE BOOL "" FORCE)
+set(DYNARMIC_FRONTENDS "A32" CACHE STRING "" FORCE)
+set(DYNARMIC_USE_BUNDLED_EXTERNALS ON CACHE BOOL "" FORCE)
+set(DYNARMIC_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
+set(DYNARMIC_ENABLE_CPU_FEATURE_DETECTION ON CACHE BOOL "" FORCE)
+add_subdirectory(${VENDOR}/dynarmic dynarmic EXCLUDE_FROM_ALL)
+target_include_directories(dynarmic PRIVATE ${PS5_PAYLOAD_SDK}/target/include)
+
+# ---- miniz (the APK reader) ------------------------------------------------------------------------
+set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(INSTALL_PROJECT OFF CACHE BOOL "" FORCE)
+add_subdirectory(${VENDOR}/miniz miniz EXCLUDE_FROM_ALL)
+
+# ---- OpenAL Soft: static, loopback only (the console's output pulls the mix) -----------------------
+set(LIBTYPE STATIC CACHE STRING "" FORCE)
+foreach(opt UTILS EXAMPLES INSTALL TESTS ENABLE_MODULES)
+  set(ALSOFT_${opt} OFF CACHE BOOL "" FORCE)
+endforeach()
+set(ALSOFT_NO_CONFIG_UTIL ON CACHE BOOL "" FORCE)
+foreach(be PIPEWIRE PULSEAUDIO ALSA OSS SOLARIS SNDIO JACK PORTAUDIO OBOE OPENSL SDL2 SDL3 WAVE)
+  set(ALSOFT_BACKEND_${be} OFF CACHE BOOL "" FORCE)
+endforeach()
+set(ALSOFT_REQUIRE_SSE ON CACHE BOOL "" FORCE)
+add_subdirectory(${VENDOR}/openal-soft openal-soft EXCLUDE_FROM_ALL)
+
+# ---- the title -------------------------------------------------------------------------------------
+add_executable(eboot
+  ${ROOT}/src/core/log.cpp
+  ${ROOT}/src/core/memory.cpp
+  ${ROOT}/src/core/cpu.cpp
+  ${ROOT}/src/core/elf.cpp
+  ${ROOT}/src/hle/fs.cpp
+  ${ROOT}/src/hle/apk.cpp
+  ${ROOT}/src/hle/libc_string.cpp
+  ${ROOT}/src/hle/libc_stdio.cpp
+  ${ROOT}/src/hle/libc_misc.cpp
+  ${ROOT}/src/hle/pthread.cpp
+  ${ROOT}/src/hle/android.cpp
+  ${ROOT}/src/hle/jni.cpp
+  ${ROOT}/src/hle/etc1.cpp
+  ${ROOT}/src/hle/gles.cpp
+  ${ROOT}/src/hle/openal.cpp
+  ${ROOT}/src/game/app.cpp
+  ${ROOT}/src/gfx/gfx_ps5gl.cpp
+  src/main_ps5.cpp
+  src/audio_ps5.cpp
+  src/platform.c
+  src/libc_gaps.c
+)
+target_include_directories(eboot PRIVATE ${ROOT}/src src ${LCS_MESA}/include ${PS5_PAYLOAD_SDK}/target/include)
+target_compile_definitions(eboot PRIVATE AL_LIBTYPE_STATIC "LCS_VERSION=\"${LCS_VERSION}\"")
+target_link_libraries(eboot PRIVATE dynarmic miniz OpenAL::OpenAL)
+
+# The link is the console's: tools/link-title.sh gets the objects and every static library CMake
+# resolved, and links them with RADV and ps5gl into the signed eboot.bin of a title folder.
+set(CMAKE_CXX_LINK_EXECUTABLE
+    "bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/link-title.sh <TARGET> ${PS5_VULKAN_DIR} ${PS5_PAYLOAD_SDK} ${LCS_MESA} <OBJECTS> <LINK_LIBRARIES>")
+set_target_properties(eboot PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/link-title.sh)

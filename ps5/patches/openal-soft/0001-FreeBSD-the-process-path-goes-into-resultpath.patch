@@ -1,0 +1,13 @@
+diff --git a/core/helpers.cpp b/core/helpers.cpp
+index 96a05ed32..7dd4eda4e 100644
+--- a/core/helpers.cpp
++++ b/core/helpers.cpp
+@@ -183,7 +183,7 @@ auto GetProcBinary() -> fs::path const&
+         {
+             auto procpath = std::vector<char>(pathlen+1, '\0');
+             sysctl(mib.data(), mib.size(), procpath.data(), &pathlen, nullptr, 0);
+-            pathname = procpath.data();
++            resultpath = procpath.data();
+         }
+ #endif
+ #ifdef HAVE_PROC_PIDPATH

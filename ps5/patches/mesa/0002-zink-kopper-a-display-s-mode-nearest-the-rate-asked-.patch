@@ -1,0 +1,49 @@
+From 4e2d3f057f3dde425ee9e858b15f17cc253aab7f Mon Sep 17 00:00:00 2001
+From: Press5elect <press5elect@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 18:34:52 +0000
+Subject: [PATCH 2/2] zink/kopper: a display's mode nearest the rate asked for
+
+---
+ src/gallium/drivers/zink/zink_kopper.c | 8 ++++----
+ src/gallium/frontends/ps5gl/ps5gl.h    | 2 +-
+ 2 files changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/src/gallium/drivers/zink/zink_kopper.c b/src/gallium/drivers/zink/zink_kopper.c
+index a2574d7..fe00dda 100644
+--- a/src/gallium/drivers/zink/zink_kopper.c
++++ b/src/gallium/drivers/zink/zink_kopper.c
+@@ -122,14 +122,14 @@ kopper_create_display_surface(struct zink_screen *screen, struct kopper_displayt
+       return error;
+    }
+ 
++   /* the mode nearest the rate asked for (59.94 Hz for 60), or the fastest */
+    const uint32_t want = (uint32_t)cdt->info.bos.padding[1];
+    unsigned best = 0;
+    for (unsigned i = 1; i < num_modes; i++) {
+       const uint32_t r = modes[i].parameters.refreshRate, b = modes[best].parameters.refreshRate;
+-      const bool fits = want && r == want, best_fits = want && b == want;
+-      if (best_fits)
+-         break;
+-      if (fits || r > b)
++      const bool better = want ? (r > want ? r - want : want - r) < (b > want ? b - want : want - b)
++                               : r > b;
++      if (better)
+          best = i;
+    }
+    VkDisplaySurfaceCreateInfoKHR dsci = {
+diff --git a/src/gallium/frontends/ps5gl/ps5gl.h b/src/gallium/frontends/ps5gl/ps5gl.h
+index 5ee10d6..54834a8 100644
+--- a/src/gallium/frontends/ps5gl/ps5gl.h
++++ b/src/gallium/frontends/ps5gl/ps5gl.h
+@@ -23,7 +23,7 @@ enum ps5gl_surface_kind {
+ struct ps5gl_surface_desc {
+    enum ps5gl_surface_kind kind;
+    unsigned width, height;      /* headless; a display's is its mode's */
+-   unsigned refresh_mhz;        /* display: the refresh rate to pick (0: the highest) */
++   unsigned refresh_mhz;        /* display: the mode nearest this refresh rate (0: the fastest) */
+    int swap_interval;           /* 1: wait for vertical blank (FIFO); 0: don't */
+ };
+ 
+-- 
+2.43.0
+
