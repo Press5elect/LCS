@@ -17,7 +17,7 @@ set(VENDOR ${CMAKE_CURRENT_SOURCE_DIR}/vendor)
 
 # ---- Dynarmic (ARM -> x86-64), its bundled externals ------------------------------------------------
 set(DYNARMIC_TESTS OFF CACHE BOOL "" FORCE)
-set(DYNARMIC_FRONTENDS "A32" CACHE STRING "" FORCE)
+set(DYNARMIC_FRONTENDS "A32;A64" CACHE STRING "" FORCE)  # A64: the iOS build
 set(DYNARMIC_USE_BUNDLED_EXTERNALS ON CACHE BOOL "" FORCE)
 set(DYNARMIC_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
 add_subdirectory(${VENDOR}/dynarmic dynarmic EXCLUDE_FROM_ALL)
@@ -90,6 +90,37 @@ if(LCS_GFX STREQUAL "ps5gl")
 else()
   target_sources(gtalcs-host PRIVATE src/host/gfx_egl.cpp)
   target_link_libraries(gtalcs-host PRIVATE EGL GLESv2)
+endif()
+
+# ---- the iOS build: the game's arm64 iOS executable on Dynarmic's A64 frontend ----------------------
+# HLE files register from static constructors: compiled straight into each program.
+set(LCS_IOS_SOURCES
+  src/ios/cpu64.cpp
+  src/ios/macho.cpp
+  src/ios/objc.cpp
+  src/ios/foundation.cpp
+  src/ios/uikit.cpp
+  src/ios/libsystem.cpp
+  src/ios/libcxx.cpp
+  src/ios/iostream.cpp
+  src/ios/gles64.cpp
+  src/ios/pvrtc.cpp
+  src/ios/openal64.cpp
+  src/hle/etc1.cpp
+  src/ios/app_ios.cpp
+)
+add_executable(gtalcs-ios-host ${LCS_IOS_SOURCES} src/ios/host/main_ios_host.cpp src/host/audio_host.cpp)
+target_include_directories(gtalcs-ios-host PRIVATE src)
+target_link_libraries(gtalcs-ios-host PRIVATE lcs_core miniz OpenAL::OpenAL pthread)
+target_compile_definitions(gtalcs-ios-host PRIVATE AL_LIBTYPE_STATIC)
+if(LCS_GFX STREQUAL "ps5gl")
+  target_sources(gtalcs-ios-host PRIVATE src/gfx/gfx_ps5gl.cpp)
+  target_include_directories(gtalcs-ios-host PRIVATE "${LCS_PS5GL}/include")
+  target_link_libraries(gtalcs-ios-host PRIVATE
+    -Wl,--start-group "${LCS_PS5GL}/libps5gl_all.a" ${ps5gl_libs} -Wl,--end-group dl)
+else()
+  target_sources(gtalcs-ios-host PRIVATE src/host/gfx_egl.cpp)
+  target_link_libraries(gtalcs-ios-host PRIVATE EGL GLESv2)
 endif()
 
 # Checks the ETC1 decoder against the GL driver's ETC2 decoder (needs an ES 3.0 driver).

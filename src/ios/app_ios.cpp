@@ -1,0 +1,205 @@
+// PS5_GTALCS - the iOS build's start.
+// Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
+#include "ios/app_ios.h"
+
+#include "core/log.h"
+#include "core/memory.h"
+#include "ios/cpu64.h"
+#include "ios/foundation.h"
+#include "ios/gles64.h"
+#include "ios/hle64.h"
+#include "ios/libcxx.h"
+#include "ios/macho.h"
+#include "ios/objc.h"
+#include "ios/uikit.h"
+
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <set>
+
+namespace lcs::ios::app {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+std::vector<macho::Image> g_images;
+std::set<std::string> g_unresolved_data;
+
+bool read_file(const std::string& p, std::vector<u8>& out) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return false;
+    out.assign(std::istreambuf_iterator<char>(f), {});
+    return true;
+}
+
+gaddr zero_block(const std::string& name, u32 size = 256) {
+    static std::map<std::string, gaddr> made;
+    auto it = made.find(name);
+    if (it != made.end()) return it->second;
+    return made[name] = mem::data_alloc(size, 16);
+}
+
+bool starts(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
+
+// Where each symbol the game imports comes from.
+u64 resolve(const macho::BindRequest& q) {
+    const std::string& n = q.symbol;
+    if (hle::has_fn(n)) return hle::thunk_for(n);
+    if (gaddr d = hle::data_for(n)) return d;
+    if (starts(n, "_OBJC_CLASS_$_")) return objc::class_object(objc::host_class(n.c_str() + 14));
+    if (starts(n, "_OBJC_METACLASS_$_")) return objc::metaclass_object(objc::host_class(n.c_str() + 18));
+    // another loaded image (the game's own frameworks), or a flat lookup
+    for (auto& img : g_images) {
+        auto it = img.exports.find(n);
+        if (it != img.exports.end()) return it->second;
+    }
+    // the system's NSString constants (notification names, dictionary keys): a variable holding a
+    // string of the constant's own name
+    for (const char* p : {"_NS", "_UI", "_AV", "_MP", "_kCA", "_kSec", "_kCF", "_kCM"})
+        if (starts(n, p) && q.section != "__la_symbol_ptr") {
+            gaddr s = zero_block(n, 8);
+            if (!mem::read<u64>(s)) mem::write<u64>(s, foundation::make_string(n.substr(1)));
+            return s;
+        }
+    // type information, Swift metadata, other data: a zeroed block
+    if (starts(n, "__ZT") || starts(n, "_$s") || starts(n, "__swift") || starts(n, "_swift") ||
+        (q.section != "__la_symbol_ptr" && q.section != "__got")) {
+        if (starts(n, "_swift_") && q.section == "__got") return hle::thunk_for(n);
+        g_unresolved_data.insert(n);
+        return zero_block(n);
+    }
+    return hle::thunk_for(n);  // a function nobody implements yet: logs its first call
+}
+
+bool load(const std::string& path, gaddr at, const std::string& name) {
+    std::vector<u8> file;
+    if (!read_file(path, file)) {
+        LOGE("app: could not read %s", path.c_str());
+        return false;
+    }
+    macho::Image img;
+    if (!macho::load(file, at, name, resolve, img)) return false;
+    g_images.push_back(std::move(img));
+    return true;
+}
+
+}  // namespace
+
+int preferred_fps() { return uikit::preferred_fps(); }
+
+unsigned game_slide() {
+    for (auto& img : g_images)
+        if (img.name == "lcs") return unsigned(img.slide);
+    return 0;
+}
+
+bool boot(const Config& cfg) {
+    if (!mem::init()) return false;
+    cpu64::set_unsafe_fp(cfg.unsafe_fp);
+    cpu64::init();
+    Cpu64& c = Cpu64::current();
+    c.name = "main";
+    c.thread_id = 1;
+
+    fs::create_directories(cfg.home_dir + "/Documents");
+    fs::create_directories(cfg.home_dir + "/Library/Caches");
+    fs::create_directories(cfg.home_dir + "/tmp");
+    foundation::set_host_dirs(cfg.bundle_dir, cfg.home_dir);
+    foundation::init();
+    if (!gl::load()) return false;
+    uikit::init(cfg.width, cfg.height, cfg.scale);
+
+    // the game's own framework first (the executable binds to it), then the executable
+    gaddr at = layout::kImageBase;
+    std::string mpg = cfg.bundle_dir + "/Frameworks/Vendor_mpg123.framework/Vendor_mpg123";
+    if (fs::exists(mpg)) {
+        if (!load(mpg, at, "Vendor_mpg123")) return false;
+        at = g_images.back().high + 0x10000;
+    } else {
+        LOGW("app: %s is missing: the game's MP3 music will not play", mpg.c_str());
+    }
+    if (!load(cfg.bundle_dir + "/lcs", at, "lcs")) return false;
+    macho::Image& game = g_images.back();
+    if (!g_unresolved_data.empty()) {
+        std::string list;
+        for (auto& n : g_unresolved_data) list += n + " ";
+        LOGI("app: %zu data imports given empty blocks: %s", g_unresolved_data.size(), list.c_str());
+    }
+    objc::load_image(game);
+
+    auto ex = [&](const char* n) -> u64 {
+        auto it = game.exports.find(n);
+        return it != game.exports.end() ? it->second : 0;
+    };
+    hle::libcxx_set_allocator(ex("__Znwm"), ex("__ZdlPv"));
+
+    // The app delegate's hooks that the Swift subclass (the Rockstar online layer, not run here)
+    // answers and the game waits on. The music-library permission: the console has no music
+    // library, so the answer is "not authorised" (the game's own callback, as the Swift code calls
+    // it: file address 0x1000ed12c, argument authorised).
+    if (objc::Class* base = objc::get_class("AppDelegateBase")) {
+        static u64 s_permission_cb = game.to_guest(0x1000ed12cull);
+        objc::method(base, "implPlaylistAskPermission", [](Cpu64& c) {
+            LOGI("app: the music library permission: not authorised (no music library)");
+            c.call(s_permission_cb, {0});
+        });
+        // Loading the game: the Swift code signs in to Rockstar's service, then calls the game's
+        // own continuation (file address 0x1000ece88). Offline, the continuation is called at once.
+        static u64 s_game_load_cb = game.to_guest(0x1000ece88ull);
+        objc::method(base, "implGameLoad", [](Cpu64& c) {
+            LOGI("app: game load (offline: no sign-in)");
+            c.call(s_game_load_cb, {});
+        });
+    }
+    LOGI("app: the game's operator new at 0x%llx, delete at 0x%llx", (unsigned long long)ex("__Znwm"),
+         (unsigned long long)ex("__ZdlPv"));
+
+    // initialisers: argc, argv, envp, apple
+    gaddr argv = mem::data_alloc(32, 8), envp = mem::data_alloc(16, 8), apple = mem::data_alloc(16, 8);
+    mem::write<u64>(argv, mem::data_strdup(std::string(foundation::kBundlePath) + "/lcs"));
+    for (auto& img : g_images) {
+        auto inits = macho::init_functions(img);
+        LOGI("app: %s: %zu initialisers", img.name.c_str(), inits.size());
+        for (u64 f : inits) c.call(f, {1, argv, envp, apple});
+    }
+
+    // UIApplicationMain's work: the delegate, its window with the storyboard's root controller,
+    // then -application:didFinishLaunchingWithOptions: (which pushes the game's view controller)
+    objc::Class* del_cls = objc::get_class("AppDelegateBase");
+    objc::Class* nav_cls = objc::get_class("iosNavigationController");
+    if (!del_cls || !nav_cls) {
+        LOGE("app: the game's AppDelegateBase or iosNavigationController class is missing");
+        return false;
+    }
+    objc::id app = uikit::application();
+    objc::id delegate = objc::send(objc::alloc(del_cls), "init");
+    objc::send(app, "setDelegate:", {delegate});
+    objc::id nav = objc::send(objc::alloc(nav_cls), "init");
+    objc::id window = uikit::key_window();
+    objc::send(window, "setRootViewController:", {nav});
+    objc::send(delegate, "setWindow:", {window});
+    LOGI("app: launching");
+    objc::send(delegate, "application:didFinishLaunchingWithOptions:", {app, 0});
+    // the window becomes visible: its root controller (the navigation controller) loads and
+    // appears after the launch, which ends the transitions the launch's pushes began
+    objc::send(nav, "view");
+    objc::send(nav, "viewWillAppear:", {0});
+    objc::send(nav, "viewDidAppear:", {0});
+    objc::send(delegate, "applicationDidBecomeActive:", {app});
+    if (!uikit::glk_view_controller()) {
+        LOGE("app: the game did not push its view controller");
+        return false;
+    }
+    hle::report_missing();
+    LOGI("app: running");
+    return true;
+}
+
+void frame() {
+    foundation::run_main_queue();
+    uikit::glk_frame();
+}
+
+}  // namespace lcs::ios::app

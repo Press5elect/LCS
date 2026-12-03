@@ -1,0 +1,26 @@
+// PS5_GTALCS - the iOS build's start: what UIKit and the app delegate did. Loads the game's
+// executable (and its own mpg123 framework), runs its initialisers, launches AppDelegateBase (the
+// Objective-C base of the app delegate, whose Rockstar-online calls are empty), and drives
+// GLKit's frame loop.
+// Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
+#pragma once
+
+#include <string>
+
+namespace lcs::ios::app {
+
+struct Config {
+    std::string bundle_dir;  // the app bundle on the host (Payload/lcs.app from the player's IPA)
+    std::string home_dir;    // the app's sandbox on the host (Documents, Library: saves, settings)
+    int width = 1920, height = 1080;
+    double scale = 2.0;      // pixels per point the game is told (its interface scales with it)
+    bool unsafe_fp = false;
+};
+
+bool boot(const Config& cfg);  // on the render thread, with the GL context current
+void frame();                  // one GLKit frame: the run loop's work, -update, -glkView:drawInRect:
+int preferred_fps();
+// Where the game's executable was loaded: its file address 0x100000000 + a is at guest a + slide.
+unsigned game_slide();
+
+}  // namespace lcs::ios::app

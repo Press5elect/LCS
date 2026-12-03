@@ -1,0 +1,113 @@
+// PS5_GTALCS - the iOS build's PC test program: runs the game off screen, writes the boot log and
+// screenshots.
+//   gtalcs-ios-host --bundle <Payload/lcs.app> --data <dir> [--frames N] [--fps N] [--shot-every N] [--trace]
+// Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
+#include "core/gfx.h"
+#include "core/log.h"
+#include "core/memory.h"
+#include "ios/app_ios.h"
+#include "ios/cpu64.h"
+
+#include <miniz.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace lcs;
+
+namespace {
+void screenshot(const std::string& path) {
+    std::vector<std::uint8_t> rgba;
+    if (!gfx::read_frame(rgba)) return;
+    size_t len = 0;
+    void* png = tdefl_write_image_to_png_file_in_memory(rgba.data(), gfx::width(), gfx::height(), 4, &len);
+    if (!png) return;
+    if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
+        std::fwrite(png, 1, len, f);
+        std::fclose(f);
+        LOGI("host: screenshot %s", path.c_str());
+    }
+    mz_free(png);
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+    ios::app::Config cfg;
+    std::string data = "./lcs-ios-data";
+    int frames = 600, shot_every = 0;
+    int pace_fps = 0;
+    std::vector<unsigned long long> peeks;  // the game's file addresses (0x1xxxxxxxx) to print at the end
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        auto next = [&] { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
+        if (a == "--bundle") cfg.bundle_dir = next();
+        else if (a == "--data") data = next();
+        else if (a == "--frames") frames = std::atoi(next().c_str());
+        else if (a == "--shot-every") shot_every = std::atoi(next().c_str());
+        else if (a == "--size") std::sscanf(next().c_str(), "%dx%d", &cfg.width, &cfg.height);
+        else if (a == "--scale") cfg.scale = std::atof(next().c_str());
+        else if (a == "--peek") peeks.push_back(std::strtoull(next().c_str(), nullptr, 0));
+        else if (a == "--fps") pace_fps = std::atoi(next().c_str());
+        else if (a == "--trace") log::set_trace(true);
+        else if (a == "--unsafe-fp") cfg.unsafe_fp = true;
+        else {
+            std::fprintf(stderr, "unknown option %s\n", a.c_str());
+            return 2;
+        }
+    }
+    std::filesystem::create_directories(data + "/shots");
+    cfg.home_dir = data + "/home";
+    log::open((data + "/boot.log").c_str());
+    LOGI("PS5_GTALCS iOS host build, %dx%d", cfg.width, cfg.height);
+    if (!gfx::init(cfg.width, cfg.height)) return 1;
+    if (!ios::app::boot(cfg)) {
+        LOGE("host: boot failed");
+        log::close();
+        return 1;
+    }
+    static std::atomic<int> s_frame{0};
+    std::thread([] {
+        int seen = -1, reported = -1;
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+            int f = s_frame.load();
+            if (f == seen && f != reported) {
+                LOGW("host: frame %d is taking over a second", f);
+                ios::cpu64::report_threads();
+                reported = f;
+            }
+            seen = f;
+        }
+    }).detach();
+    auto t0 = std::chrono::steady_clock::now();
+    auto next_frame = t0;
+    for (int f = 1; f <= frames; ++f) {
+        if (pace_fps > 0) {  // real time: the game's timers and timed screens run as on a device
+            next_frame += std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(1.0 / pace_fps));
+            std::this_thread::sleep_until(next_frame);
+        }
+        s_frame.store(f);
+        ios::app::frame();
+        if (shot_every && f % shot_every == 0) screenshot(data + "/shots/frame" + std::to_string(f) + ".png");
+        gfx::present();
+        if (f % 60 == 0) {
+            double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            LOGI("host: %d frames, %.1f fps average", f, f / s);
+        }
+    }
+    ios::cpu64::report_threads();
+    for (auto a : peeks) {  // debugging: the game's globals, by their address in the file
+        lcs::gaddr g = lcs::gaddr(a - 0x100000000ull + ios::app::game_slide());
+        LOGI("host: [0x%llx] = %08x %08x %08x %08x", a, lcs::mem::read<lcs::u32>(g), lcs::mem::read<lcs::u32>(g + 4),
+             lcs::mem::read<lcs::u32>(g + 8), lcs::mem::read<lcs::u32>(g + 12));
+    }
+    LOGI("host: done");
+    log::close();
+    std::_Exit(0);
+}

@@ -22,6 +22,50 @@ SPECIAL = {
 }
 
 FLOAT_TYPES = {"GLfloat", "GLclampf"}
+WIDE_TYPES = {"GLintptr", "GLsizeiptr"}  # 64-bit on arm64
+
+# The iOS build (arm64, Apple's ABI): integers and pointers in x0-x7, floats in s0-s7, counted
+# separately; the rest on the stack, each at its natural size and alignment. Pointers are 64-bit.
+SPECIAL64 = {
+    "glGetString", "glVertexAttribPointer", "glDrawElements", "glShaderSource",
+    "glGetVertexAttribPointerv", "glCompressedTexImage2D", "glCompressedTexSubImage2D", "glBufferData", "glBufferSubData",
+    "glDeleteBuffers",
+}
+
+
+def args64(args):
+    out = []
+    ni = nf = 0
+    stack = 0
+    for ptype, pname in args:
+        is_ptr = "*" in ptype
+        if ptype in FLOAT_TYPES:
+            if nf < 8:
+                out.append(f"c.s({nf})")
+                nf += 1
+                continue
+            size = 4
+            stack = (stack + size - 1) // size * size
+            out.append(f"as_float(mem::read<u32>(to_g(c.sp() + {stack})))")
+            stack += size
+            continue
+        size = 8 if (is_ptr or ptype in WIDE_TYPES) else 4
+        if ni < 8:
+            v = f"c.x({ni})"
+            ni += 1
+        else:
+            stack = (stack + size - 1) // size * size
+            v = f"mem::read<u{size * 8}>(to_g(c.sp() + {stack}))"
+            stack += size
+        if is_ptr:
+            out.append(f"reinterpret_cast<{ptype}>(mem::g2h(to_g({v})))")
+        elif ptype in WIDE_TYPES:
+            out.append(f"static_cast<{ptype}>(s64({v}))")
+        elif ptype in ("GLint", "GLsizei"):
+            out.append(f"static_cast<{ptype}>(s32(u32({v})))")
+        else:
+            out.append(f"static_cast<{ptype}>(u32({v}))")
+    return out
 
 
 def parse(header):
@@ -75,6 +119,20 @@ def main():
         else:
             body = f"c.ret(u32({call}));"
         out.append(f"HLE({name}) {{ {body} }}\n")
+    out.append("#endif\n")
+    # The iOS build's HLE functions (Mach-O names: a leading underscore).
+    out.append("#ifdef GLES_GEN_HLE64\n")
+    for ret, name, args in funcs:
+        if name in SPECIAL64:
+            continue
+        call = f"api.{name}({', '.join(args64(args))})"
+        if ret == "void":
+            body = f"{call};"
+        elif ret in FLOAT_TYPES:
+            body = f"c.retf({call});"
+        else:
+            body = f"c.ret(u64(u32({call})));"
+        out.append(f"HLE(_{name}) {{ {body} }}\n")
     out.append("#endif\n")
     sys.stdout.write("".join(out))
 
