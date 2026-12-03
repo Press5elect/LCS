@@ -25,6 +25,8 @@
 #include <string>
 #include <thread>
 
+extern "C" void catchReturnFromMain(int status);
+
 using namespace lcs;
 
 #ifndef LCS_VERSION
@@ -128,6 +130,11 @@ int main() {
     cfg.saves_dir = data + "/saves";
     cfg.width = gfx::width();
     cfg.height = gfx::height();
+    // The game's Quit: the shell closes the title (never exit(): see platform.c)
+    cfg.quit = [] {
+        log::flush();
+        catchReturnFromMain(0);
+    };
     LOGI("display: %dx%d", cfg.width, cfg.height);
     if (!pad_open()) LOGW("pad: no controller yet (it is looked for again every second)");
 

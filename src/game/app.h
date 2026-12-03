@@ -3,6 +3,7 @@
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #pragma once
 
+#include <functional>
 #include <string>
 
 namespace lcs::app {
@@ -13,6 +14,7 @@ struct Config {
     std::string files_dir;  // the game's external files folder (downloaded data, settings)
     std::string saves_dir;  // its private folder (saves)
     int width = 1920, height = 1080;
+    std::function<void()> quit;  // the game's Quit (the menu's): close the program; empty: ignored
 };
 
 // The game's own gamepad numbering (what its Java side passed to onJoyButtonDown/Up after mapping

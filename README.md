@@ -18,7 +18,13 @@ supply the APK and the OBB files from my own copy.
 
 What the loader does differently from the phone:
 
-- **Social Club** start-up is answered offline (the game's own signed-out path).
+- **Fully offline.** Social Club start-up is answered offline (the game's own signed-out path);
+  every online function of the game (Social Club sign-in and screen, cloud saves, analytics and
+  telemetry, the network check) answers "signed out, no network"; and the online menu entries are
+  taken out: the "Rockstar Games" tile of the main and pause menus (store, Warehouse and Social
+  Club links) and the Social Club sign-out in the game settings. Links the game still asks to open
+  are logged, not opened.
+- **Quit** in the game's menu closes the title.
 - **Controls** go through the game's own gamepad support (the numbering its Java side used).
 - **ETC1 textures** are decoded to RGB8 when they are loaded, exactly; checked against Mesa's
   decoder by `tests/etc1_check.cpp`.

@@ -35,6 +35,7 @@ std::unique_ptr<ElfModule> g_game;
 gaddr g_draw = 0, g_pause = 0, g_resume = 0;
 gaddr g_btn_down = 0, g_btn_up = 0, g_axis = 0;
 Pad g_pad_sent;
+std::function<void()> g_quit;
 
 gaddr entry(const char* name) {
     gaddr a = g_game->find(name);
@@ -54,7 +55,7 @@ u64 call_jni(const char* name, std::initializer_list<u32> extra) {
 // The Java methods the game calls back. Each is what the Android activity answered, for a
 // console that is always online-less, has a pad and no touch screen.
 void define_java(const Config& cfg) {
-    (void)cfg;
+    g_quit = cfg.quit;
     auto none = [](Cpu&, const jni::CallArgs&) -> u64 { return 0; };
     jni::define(kWrapper, "getDeviceLocale", [](Cpu&, const jni::CallArgs&) -> u64 { return jni::new_string("en_US"); });
     jni::define(kCommon, "GetDeviceLanguage", [](Cpu&, const jni::CallArgs&) -> u64 { return jni::new_string("en"); });
@@ -79,6 +80,19 @@ void define_java(const Config& cfg) {
     // sign-in screens and sets gbSocialClubStarted; the game's start-up (gGameState 2) waits for that
     // flag. The console has no Rockstar online service, so the game is told Social Club has started
     // and stays signed out, which is the path the game takes when the player declines to sign in.
+    // Everything else the Java side did online or outside the game: no browser, no store, no
+    // playlists. QuitApp (the menu's Quit) closes the program, as the activity finished itself.
+    jni::define(kCommon, "GoToUrl", [](Cpu&, const jni::CallArgs& a) -> u64 {
+        LOGI("app: link %s (offline: not opened)", jni::string_of(a.i(0)).c_str());
+        return 0;
+    });
+    jni::define(kCommon, "GooglePlaylistAvailable", none);
+    jni::define(kCommon, "GetVersionName", [](Cpu&, const jni::CallArgs&) -> u64 { return jni::new_string("2.4"); });
+    jni::define(kCommon, "QuitApp", [](Cpu&, const jni::CallArgs&) -> u64 {
+        LOGI("app: the game asked to quit");
+        if (g_quit) g_quit();
+        return 0;
+    });
     jni::define(kCommon, "StartSocialClub", [](Cpu&, const jni::CallArgs&) -> u64 {
         if (gaddr f = g_game->find("gbSocialClubStarted")) {
             *mem::ptr<u8>(f) = 1;
@@ -88,6 +102,86 @@ void define_java(const Config& cfg) {
         }
         return 0;
     });
+}
+
+// The menus without their online entries. aScreens is the game's menu table: screens of 0x8cc
+// bytes, each a 0x34-byte header and 110 entries of 20 bytes {action, GXT key[8], slot, target
+// screen}; a screen's entries end at the first empty one. Taken out (the entries after them move
+// up): RS_MOFR, the "Rockstar Games" tile of the main and pause menus (its page holds only the
+// store, Rockstar Warehouse and Social Club links), and SOC_OUT, the Social Club sign-out in the
+// game settings.
+void remove_online_menu_entries() {
+    gaddr table = g_game->find("aScreens");
+    if (!table) {
+        LOGW("app: offline: the game has no aScreens; its menus keep their online entries");
+        return;
+    }
+    constexpr u32 kScreen = 0x8cc, kHeader = 0x34, kEntry = 20, kEntries = (kScreen - kHeader) / kEntry;
+    constexpr u32 kScreens = 72;  // the table's screens (what follows it is other data)
+    static const char* const kRemove[] = {"RS_MOFR", "SOC_OUT"};
+    int removed = 0;
+    for (u32 sc = 0; sc < kScreens; ++sc) {
+        u8* first = mem::ptr<u8>(table + sc * kScreen + kHeader);
+        u32 count = 0;
+        while (count < kEntries) {
+            const u8* e = first + count * kEntry;
+            bool empty = true;
+            for (u32 i = 0; i < kEntry; ++i) empty = empty && e[i] == 0;
+            if (empty) break;
+            ++count;
+        }
+        for (u32 i = 0; i < count;) {
+            u8* e = first + i * kEntry;
+            char key[9] = {};
+            std::memcpy(key, e + 4, 8);
+            bool online = false;
+            for (const char* r : kRemove) online = online || !std::strcmp(key, r);
+            if (!online) {
+                ++i;
+                continue;
+            }
+            std::memmove(e, e + kEntry, (count - i - 1) * kEntry);
+            std::memset(first + (count - 1) * kEntry, 0, kEntry);
+            --count;
+            ++removed;
+            LOGI("app: offline: menu screen %u: %s taken out", sc, key);
+        }
+    }
+    if (!removed) LOGW("app: offline: no online menu entry found in aScreens");
+}
+
+// The game fully offline. Its online layer (SocialServices: Rockstar Social Club sign-in, cloud
+// saves, analytics and telemetry, the Social Club screen) reaches a Social Club object that is
+// only built when the Java side starts the online service, which the console does not have: the
+// pause menu's Social Club entry wrote through that missing object (a crash at guest 0xc4 on the
+// console, SocialClub::invokedFromIngame). Each entry point is replaced by what the signed-out,
+// unreachable-network answer is: not signed in, no network, nothing to send or fetch. The loading
+// screen functions in the same class are the game's own UI and stay. GetRockstarId stays too: it
+// reads what the device cached (nothing here), and save names are built from it.
+void go_offline() {
+    auto zero = [](Cpu& c) { c.ret(0); };
+    static const char* const kOnline[] = {
+        "_ZN14SocialServices10IsSignedInEv",
+        "_ZN14SocialServices18IsNetworkReachableEv",
+        "_ZN14SocialServices17InvokedFromIngameEbPKc",
+        "_ZN14SocialServices19SocialClubGuiActiveEv",
+        "_ZN14SocialServices18SocialClubSignedInEv",
+        "_ZN14SocialServices7SignOutEv",
+        "_ZN14SocialServices16SetCloudDelegateEPNS_27SocialServicesCloudDelegateE",
+        "_ZN14SocialServices20GetCloudSaveManifestEv",
+        "_ZN14SocialServices17ReadCloudSaveFileEi",
+        "_ZN14SocialServices18WriteCloudSaveFileEPcii",
+        "_ZN14SocialServices17AddAnalyticsEventENS_17eLCSAnalEventTypeE",
+        "_ZN14SocialServices17AddAnalyticsEventENS_17eLCSAnalEventTypeEPKc",
+        "_ZN14SocialServices17AddAnalyticsEventENS_17eLCSAnalEventTypeEi",
+        "_ZN14SocialServices22AddSCTelemetryGameInfoEif",
+        "_ZN14SocialServices24AddSCTelemetryPlayerInfoEPKcS1_",
+        "_ZN14SocialServices25AddSCTelemetrySessionInfoEff",
+    };
+    int n = 0;
+    for (const char* name : kOnline) n += g_game->hook(name, zero) ? 1 : 0;
+    LOGI("app: offline: %d of %d online entry points replaced", n, int(sizeof kOnline / sizeof *kOnline));
+    remove_online_menu_entries();
 }
 
 }  // namespace
@@ -115,6 +209,7 @@ bool boot(const Config& cfg) {
     g_game = std::make_unique<ElfModule>();
     if (!g_game->load("libGTALcs.so", so) || !g_game->relocate()) return false;
     hle::report_missing();
+    go_offline();
 
     if (!gl::load()) return false;
     hle::egl_set_current_main();
