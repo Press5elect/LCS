@@ -1,0 +1,259 @@
+// PS5_GTALCS - the iOS build's console title: finds the player's iOS app (lcs.app from their IPA),
+// runs its arm64 executable on Dynarmic's A64 frontend with OpenGL ES through Zink and RADV
+// (ps5gl), and gives the game the DualSense as an extended gamepad (GameController).
+//
+// The player's files go in one folder, the first of these that has the app or an IPA:
+//   /data/lcs-ios/  /mnt/usb0/lcs-ios/  /mnt/usb1/lcs-ios/  /mnt/ext0/lcs-ios/
+// holding lcs.app (the folder inside the IPA's Payload/), Payload/lcs.app, or the IPA itself
+// (any *.ipa): an IPA is unpacked once, beside itself (on a USB drive, onto that drive). The
+// game's own files and saves are kept in /data/lcs-ios/home, the boot log is
+// /data/lcs-ios/boot.log.
+//
+// /data/lcs-ios/settings.txt (optional), one key=value a line:
+//   glthread=0           Mesa's glthread off (on: the game's OpenGL calls go to a second thread)
+//   unsafe_fp=1          Dynarmic's unsafe FP optimisations (off by default: untested here)
+//   resolution=WxH       the display size asked for (default 1920x1080)
+// Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
+#include "core/gfx.h"
+#include "core/log.h"
+#include "ios/app_ios.h"
+#include "ios/cpu64.h"
+#include "ios/gamecontroller.h"
+#include "platform.h"
+
+#include <ps5platform/fp.h>
+
+#include <miniz.h>
+
+#include <dirent.h>
+#include <sys/stat.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <map>
+#include <string>
+#include <thread>
+
+extern "C" void catchReturnFromMain(int status);
+
+using namespace lcs;
+
+#ifndef LCS_VERSION
+#define LCS_VERSION "test"
+#endif
+
+namespace {
+
+bool is_dir(const std::string& p) {
+    struct stat st;
+    return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+bool is_file(const std::string& p) {
+    struct stat st;
+    return stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+// The app bundle in dir (lcs.app or Payload/lcs.app), or "".
+std::string find_bundle(const std::string& dir) {
+    for (const char* sub : {"/lcs.app", "/Payload/lcs.app"})
+        if (is_file(dir + sub + "/lcs")) return dir + sub;
+    return "";
+}
+
+std::string find_ipa(const std::string& dir) {
+    std::string found;
+    if (DIR* d = opendir(dir.c_str())) {
+        while (dirent* e = readdir(d)) {
+            std::string n = e->d_name;
+            if (n.size() > 4 && (n.compare(n.size() - 4, 4, ".ipa") == 0 || n.compare(n.size() - 4, 4, ".IPA") == 0)) {
+                found = dir + "/" + n;
+                break;
+            }
+        }
+        closedir(d);
+    }
+    return found;
+}
+
+void make_dirs(const std::string& path) {
+    for (size_t i = 1; i <= path.size(); ++i)
+        if (i == path.size() || path[i] == '/') mkdir(path.substr(0, i).c_str(), 0777);
+}
+
+// Unpacks the IPA's Payload/ into dir/Payload/ (the app only: nothing else of the IPA is needed).
+bool unpack_ipa(const std::string& ipa, const std::string& dir) {
+    mz_zip_archive zip{};
+    if (!mz_zip_reader_init_file(&zip, ipa.c_str(), 0)) {
+        LOGE("ipa: %s is not a readable ZIP", ipa.c_str());
+        return false;
+    }
+    const mz_uint n = mz_zip_reader_get_num_files(&zip);
+    LOGI("ipa: unpacking %s (%u entries) into %s/Payload", ipa.c_str(), n, dir.c_str());
+    log::flush();
+    size_t files = 0, bytes = 0;
+    bool ok = true;
+    for (mz_uint i = 0; i < n && ok; ++i) {
+        mz_zip_archive_file_stat st;
+        if (!mz_zip_reader_file_stat(&zip, i, &st)) continue;
+        std::string name = st.m_filename;
+        if (name.rfind("Payload/", 0) != 0 || name.find("..") != std::string::npos) continue;
+        std::string out = dir + "/" + name;
+        if (st.m_is_directory) {
+            make_dirs(out);
+            continue;
+        }
+        make_dirs(out.substr(0, out.rfind('/')));
+        if (!mz_zip_reader_extract_to_file(&zip, i, out.c_str(), 0)) {
+            LOGE("ipa: %s did not unpack", name.c_str());
+            ok = false;
+        }
+        ++files;
+        bytes += size_t(st.m_uncomp_size);
+    }
+    mz_zip_reader_end(&zip);
+    LOGI("ipa: %zu files, %zu MB", files, bytes >> 20);
+    return ok;
+}
+
+ios::gamecontroller::Pad to_game(const pad& p) {
+    ios::gamecontroller::Pad g;
+    g.connected = true;
+    g.a = p.held & PAD_CROSS;
+    g.b = p.held & PAD_CIRCLE;
+    g.x = p.held & PAD_SQUARE;
+    g.y = p.held & PAD_TRIANGLE;
+    g.l1 = p.held & PAD_L1;
+    g.r1 = p.held & PAD_R1;
+    g.up = p.held & PAD_UP;
+    g.down = p.held & PAD_DOWN;
+    g.left = p.held & PAD_LEFT;
+    g.right = p.held & PAD_RIGHT;
+    g.menu = p.held & PAD_OPTIONS;
+    g.l2 = p.l2;
+    g.r2 = p.r2;
+    g.lx = p.left_x;
+    g.ly = -p.left_y;  // the console's y is down-positive, Apple's up-positive
+    g.rx = p.right_x;
+    g.ry = -p.right_y;
+    return g;
+}
+
+std::map<std::string, std::string> read_settings(const std::string& path) {
+    std::map<std::string, std::string> out;
+    std::ifstream in(path);
+    std::string line;
+    while (std::getline(in, line)) {
+        line = line.substr(0, line.find('#'));
+        auto eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        auto trim = [](std::string v) {
+            v.erase(0, v.find_first_not_of(" \t\r"));
+            v.erase(v.find_last_not_of(" \t\r") + 1);
+            return v;
+        };
+        out[trim(line.substr(0, eq))] = trim(line.substr(eq + 1));
+    }
+    return out;
+}
+
+[[noreturn]] void stay(const char* why) {
+    LOGE("%s", why);
+    log::flush();
+    for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+}
+
+}  // namespace
+
+int main() {
+    platform_init("LCS iOS");
+    ps5_fp_ieee();
+
+    const std::string data = "/data/lcs-ios";
+    make_dirs(data + "/home");
+    log::open((data + "/boot.log").c_str());
+    LOGI("PS5_GTALCS iOS %s: the iOS app on Dynarmic A64, OpenGL ES on Zink on RADV", LCS_VERSION);
+
+    const char* roots[] = {"/data/lcs-ios", "/mnt/usb0/lcs-ios", "/mnt/usb1/lcs-ios", "/mnt/ext0/lcs-ios"};
+    std::string bundle;
+    for (const char* r : roots) {
+        if (!is_dir(r)) continue;
+        bundle = find_bundle(r);
+        if (bundle.empty()) {
+            std::string ipa = find_ipa(r);
+            if (!ipa.empty() && unpack_ipa(ipa, r)) bundle = find_bundle(r);
+        }
+        if (!bundle.empty()) break;
+    }
+    if (bundle.empty())
+        stay("no app found: put the game's IPA (or the lcs.app folder from its Payload/) in /data/lcs-ios/ "
+             "(or lcs-ios/ on a USB drive)");
+    LOGI("files: app bundle %s", bundle.c_str());
+
+    auto settings = read_settings(data + "/settings.txt");
+    auto flag = [&](const char* key, bool def) { return settings.count(key) ? settings[key] != "0" : def; };
+    const bool glthread = flag("glthread", true);
+    const bool unsafe_fp = flag("unsafe_fp", false);
+    int w = 1920, h = 1080;
+    if (settings.count("resolution")) std::sscanf(settings["resolution"].c_str(), "%dx%d", &w, &h);
+    LOGI("settings: glthread=%d unsafe_fp=%d resolution=%dx%d", glthread, unsafe_fp, w, h);
+
+    if (!gfx::init(w, h)) stay("graphics did not start (see the lines above)");
+    if (glthread) LOGI("gfx: glthread %s", gfx::enable_glthread() ? "on" : "not available");
+    ios::app::Config cfg;
+    cfg.bundle_dir = bundle;
+    cfg.home_dir = data + "/home";
+    cfg.width = gfx::width();
+    cfg.height = gfx::height();
+    cfg.scale = cfg.height >= 2160 ? 4.0 : 2.0;
+    cfg.unsafe_fp = unsafe_fp;
+    LOGI("display: %dx%d, scale %.0f", cfg.width, cfg.height, cfg.scale);
+    if (!pad_open()) LOGW("pad: no controller yet (it is looked for again every second)");
+
+    if (!ios::app::boot(cfg)) stay("the game did not start (see the lines above)");
+    LOGI("app: the game asks for %d fps", ios::app::preferred_fps());
+    log::flush();
+
+    static std::atomic<int> s_frame{0};
+    std::thread([] {
+        int seen = -1, reported = -1;
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::seconds(2));
+            int f = s_frame.load();
+            if (f == seen && f != reported && f > 0) {
+                LOGW("frame %d is taking over 2 s", f);
+                ios::cpu64::report_threads();
+                log::flush();
+                reported = f;
+            }
+            seen = f;
+        }
+    }).detach();
+
+    auto t0 = std::chrono::steady_clock::now();
+    auto last_flush = t0;
+    for (int f = 1;; ++f) {
+        pad p{};
+        pad_poll(&p);
+        s_frame.store(f);
+        ios::gamecontroller::set_pad(to_game(p));
+        ios::app::frame();
+        gfx::present();  // waits for the display's vertical blank
+        auto now = std::chrono::steady_clock::now();
+        if (f % 600 == 0) {
+            double s = std::chrono::duration<double>(now - t0).count();
+            gfx::SwapTimes st;
+            if (gfx::swap_times(st))
+                LOGI("%d frames, %.1f fps average (last swap: flush %.2f ms, gpu %.2f ms, present %.2f ms)", f, f / s,
+                     st.flush_ms, st.gpu_ms, st.present_ms);
+            else
+                LOGI("%d frames, %.1f fps average", f, f / s);
+        }
+        if (now - last_flush > std::chrono::seconds(2)) {
+            log::flush();
+            last_flush = now;
+        }
+    }
+}

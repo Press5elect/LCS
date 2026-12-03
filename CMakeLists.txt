@@ -106,6 +106,7 @@ set(LCS_IOS_SOURCES
   src/ios/gles64.cpp
   src/ios/pvrtc.cpp
   src/ios/openal64.cpp
+  src/ios/gamecontroller.cpp
   src/hle/etc1.cpp
   src/ios/app_ios.cpp
 )

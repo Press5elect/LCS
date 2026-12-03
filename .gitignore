@@ -12,3 +12,4 @@
 /.deps/
 # The title's own artwork
 !/ps5/sce_sys/*.png
+!/ps5/sce_sys-ios/*.png

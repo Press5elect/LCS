@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PS5_GTALCS - build the title into dist/PPSA99252/.
+# PS5_GTALCS - build the titles into dist/PPSA99252/ (Android) and dist/PPSA99253/ (iOS).
 #
 #   ps5/tools/build.sh
 #
@@ -24,7 +24,9 @@ mesa=$(cd -- "${LCS_MESA:-$root/.deps/mesa-ps5}" && pwd)
 sdk=$(bash "$ps5/tools/setup-sdk.sh")
 build="$root/build/ps5"
 ninja=$(command -v ninja || echo "$HOME/.local/bin/ninja")
-export PS5_CLANG=${PS5_CLANG:-$(command -v clang || true)}
+# The newest installed clang (its compiler-rt builtins are linked into the title)
+newest_clang=$(ls -d /usr/lib/llvm-*/bin/clang 2>/dev/null | sort -V | tail -1)
+export PS5_CLANG=${PS5_CLANG:-${newest_clang:-$(command -v clang || true)}}
 version=${LCS_VERSION:-test-$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo local)}
 
 # Dynarmic wants Boost's headers only: a folder holding boost/, without the host's other headers.
@@ -45,4 +47,4 @@ if [[ ! -f $build/build.ninja ]]; then
 else
     cmake "$build" -DLCS_VERSION="$version" > /dev/null
 fi
-"$ninja" -C "$build" eboot
+"$ninja" -C "$build" eboot eboot_ios

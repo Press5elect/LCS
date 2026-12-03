@@ -1,12 +1,13 @@
 // PS5_GTALCS - the iOS build's PC test program: runs the game off screen, writes the boot log and
 // screenshots.
-//   gtalcs-ios-host --bundle <Payload/lcs.app> --data <dir> [--frames N] [--fps N] [--shot-every N] [--trace]
+//   gtalcs-ios-host --bundle <Payload/lcs.app> --data <dir> [--frames N] [--fps N] [--press BUTTON:FIRST-LAST]... [--shot-every N] [--trace]
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/gfx.h"
 #include "core/log.h"
 #include "core/memory.h"
 #include "ios/app_ios.h"
 #include "ios/cpu64.h"
+#include "ios/gamecontroller.h"
 
 #include <miniz.h>
 
@@ -42,7 +43,9 @@ int main(int argc, char** argv) {
     std::string data = "./lcs-ios-data";
     int frames = 600, shot_every = 0;
     int pace_fps = 0;
-    std::vector<unsigned long long> peeks;  // the game's file addresses (0x1xxxxxxxx) to print at the end
+    std::vector<unsigned long long> peeks;
+    struct Press { std::string button; int first, last; };
+    std::vector<Press> presses;  // scripted controller input (testing)  // the game's file addresses (0x1xxxxxxxx) to print at the end
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         auto next = [&] { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
@@ -53,6 +56,14 @@ int main(int argc, char** argv) {
         else if (a == "--size") std::sscanf(next().c_str(), "%dx%d", &cfg.width, &cfg.height);
         else if (a == "--scale") cfg.scale = std::atof(next().c_str());
         else if (a == "--peek") peeks.push_back(std::strtoull(next().c_str(), nullptr, 0));
+        else if (a == "--press") {  // BUTTON:FIRST-LAST (frames), e.g. A:2500-2510; a controller is connected
+            char b[16] = {};
+            Press pr{};
+            if (std::sscanf(next().c_str(), "%15[^:]:%d-%d", b, &pr.first, &pr.last) == 3) {
+                pr.button = b;
+                presses.push_back(pr);
+            }
+        }
         else if (a == "--fps") pace_fps = std::atoi(next().c_str());
         else if (a == "--trace") log::set_trace(true);
         else if (a == "--unsafe-fp") cfg.unsafe_fp = true;
@@ -93,6 +104,26 @@ int main(int argc, char** argv) {
             std::this_thread::sleep_until(next_frame);
         }
         s_frame.store(f);
+        if (!presses.empty()) {
+            ios::gamecontroller::Pad p;
+            p.connected = true;
+            for (const auto& pr : presses) {
+                if (f < pr.first || f > pr.last) continue;
+                const std::string& b = pr.button;
+                if (b == "A") p.a = true;
+                else if (b == "B") p.b = true;
+                else if (b == "X") p.x = true;
+                else if (b == "Y") p.y = true;
+                else if (b == "UP") p.up = true;
+                else if (b == "DOWN") p.down = true;
+                else if (b == "LEFT") p.left = true;
+                else if (b == "RIGHT") p.right = true;
+                else if (b == "MENU") p.menu = true;
+                else if (b == "LUP") p.ly = 1;
+                else if (b == "R2") p.r2 = 1;
+            }
+            ios::gamecontroller::set_pad(p);
+        }
         ios::app::frame();
         if (shot_every && f % shot_every == 0) screenshot(data + "/shots/frame" + std::to_string(f) + ".png");
         gfx::present();

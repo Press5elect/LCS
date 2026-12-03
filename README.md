@@ -71,6 +71,29 @@ The picture goes through OpenGL ES on Zink on RADV (Vulkan): the game's GLES cal
 Mesa's OpenGL ES on Zink, which draws with RADV, the Vulkan driver linked into the title. The
 console's own OpenGL is not used.
 
+## The iOS build (test)
+
+A second title, `PPSA99253` ("LCS (iOS)"), runs the iOS release of the game (version 2.4.152)
+instead: its arm64 executable on Dynarmic's A64 JIT, with libSystem, libc++, the Objective-C
+runtime, Foundation, UIKit, GLKit, OpenGL ES 2, OpenAL and GameController answered by the loader
+(`src/ios/`). It installs beside the Android title; neither touches the other's files.
+
+Put the game's IPA, from your own copy, in **one** of `/data/lcs-ios/` or `lcs-ios/` on a USB drive
+(`/mnt/usb0/lcs-ios/`, `/mnt/usb1/lcs-ios/`, `/mnt/ext0/lcs-ios/`). The first start unpacks the
+IPA's `Payload/lcs.app` beside it (on a USB drive, onto that drive); the unpacked `lcs.app` folder
+can also be copied there directly. Saves and settings are kept in `/data/lcs-ios/home/`, the boot
+log is `/data/lcs-ios/boot.log`.
+
+The DualSense is the game's extended gamepad (its own controller support): Cross, Circle, Square,
+Triangle are A, B, X, Y; L1, R1, L2, R2, the sticks and the D-pad are the same; Options is the
+pause button. `/data/lcs-ios/settings.txt` takes `glthread=0` (off; on by default),
+`unsafe_fp=1` (Dynarmic's unsafe FP; off by default, untested on the console) and
+`resolution=WxH`.
+
+On the PC build (`gtalcs-ios-host`) the iOS game boots, shows the title screen and is driven
+through its menus by the controller. Not yet done: the intro video (skipped), CoreGraphics text
+for the few screens that draw with it. Not yet run on a console.
+
 ## Building the PS5 build
 
 Beside this checkout: `PS5_Vulkan` (its RADV link recipe, native tool and `libc.prx`, set up with
@@ -79,7 +102,7 @@ its `tools/setup-native-dependencies.sh` and `tools/build-radv.sh release`), `PS
 
 ```bash
 ps5/tools/build-mesa.sh        # RADV + Zink + ps5gl from PS5_Mesa's pin and ps5/patches/mesa -> .deps/mesa-ps5/
-ps5/tools/build.sh             # the title -> dist/PPSA99252/ (eboot.bin, sce_sys/, sce_module/, notices)
+ps5/tools/build.sh             # the titles -> dist/PPSA99252/ (Android) and dist/PPSA99253/ (iOS)
 python3 ps5/tools/stage-notices.py --check dist/PPSA99252
 ps5/tools/make-release-zip.sh vX.Y.Z   # dist/PS5_GTALCS-vX.Y.Z.zip and dist/SHA256SUMS
 ```

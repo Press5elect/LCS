@@ -800,8 +800,9 @@ HLE(_pthread_cond_timedwait) {
     HostCond* cv = cond_at(c.g(0));
     HostMutex* m = mutex_at(c.g(1));
     gaddr ts = c.g(2);
-    auto until = std::chrono::system_clock::time_point(std::chrono::seconds(mem::read<s64>(ts)) +
-                                                       std::chrono::nanoseconds(mem::read<s64>(ts + 8)));
+    // system_clock's period differs between libc++ builds (the console's is microseconds)
+    auto until = std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(
+        std::chrono::seconds(mem::read<s64>(ts)) + std::chrono::nanoseconds(mem::read<s64>(ts + 8))));
     bool ok = cv->cv.wait_until(m->m, until) == std::cv_status::no_timeout;
     c.ret(ok ? 0 : 60);  // ETIMEDOUT
 }

@@ -33,13 +33,17 @@ for arg in "$@"; do
 done
 ps5=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 root=$(dirname "$ps5")
-work=$(cd -- "$(dirname -- "$output")" && pwd)
+work=$(cd -- "$(dirname -- "$output")" && pwd)/link-${output##*/}
+mkdir -p "$work"
 archive=${RADV_ARCHIVE:-$mesa/libvulkan_radeon.a}
 ps5gl=$mesa/libps5gl_all.a
 export PS5_CLANG=${PS5_CLANG:-$(command -v clang || true)}
 tool="$vulkan/build/host/ps5-native-tool"
 native="$vulkan/tooling/native"
-param="$ps5/sce_sys/param.json"
+# The title's metadata: eboot_ios is the iOS build's title (sce_sys-ios/), eboot the Android one
+sys_dir="$ps5/sce_sys"
+[[ ${output##*/} == eboot_ios* ]] && sys_dir="$ps5/sce_sys-ios"
+param="$sys_dir/param.json"
 
 for file in "$archive" "$ps5gl" "$tool" "$param" "$sdk/bin/prospero-lld" "$vulkan/tools/radv-link.sh" \
         "$vulkan/runtime/libc.prx"; do
@@ -119,7 +123,7 @@ mkdir -p "$app/sce_sys" "$app/sce_module"
 "$tool" self --inspect --file "$app/eboot.bin" > /dev/null
 cp "$param" "$app/sce_sys/param.json"
 for asset in icon0.png pic0.dds pic1.dds snd0.at9; do
-    [[ -f $ps5/sce_sys/$asset ]] && cp "$ps5/sce_sys/$asset" "$app/sce_sys/$asset"
+    [[ -f $sys_dir/$asset ]] && cp "$sys_dir/$asset" "$app/sce_sys/$asset"
 done
 (cd "$vulkan/runtime" && sha256sum --check --strict --quiet libc.prx.sha256)
 cp "$vulkan/runtime/libc.prx" "$app/sce_module/libc.prx"

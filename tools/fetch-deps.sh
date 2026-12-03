@@ -9,7 +9,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 deps=(
   "dynarmic https://github.com/azahar-emu/dynarmic a46601580d5512d324104f985b5f0209dc980ddc"
   "miniz https://github.com/richgel999/miniz 347653fb1b4dec254f71cebe3b6ca40fdaeab458"
-  "openal-soft https://github.com/kcat/openal-soft f556099c9183e1d7b762022f26dc0ce65e15184f"
+  "openal-soft https://github.com/kcat/openal-soft 68d41009ee16c4a87ac5f4b736df5fe2dee2cc29"
 )
 check=false
 [[ ${1:-} == --check ]] && check=true

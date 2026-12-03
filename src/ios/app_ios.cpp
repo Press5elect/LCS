@@ -6,6 +6,7 @@
 #include "core/memory.h"
 #include "ios/cpu64.h"
 #include "ios/foundation.h"
+#include "ios/gamecontroller.h"
 #include "ios/gles64.h"
 #include "ios/hle64.h"
 #include "ios/libcxx.h"
@@ -110,6 +111,7 @@ bool boot(const Config& cfg) {
     foundation::init();
     if (!gl::load()) return false;
     uikit::init(cfg.width, cfg.height, cfg.scale);
+    gamecontroller::init();
 
     // the game's own framework first (the executable binds to it), then the executable
     gaddr at = layout::kImageBase;
