@@ -1,0 +1,11 @@
+# Fetched and generated: never committed
+/vendor/
+/build/
+/dist/
+# The player's game files and anything made from them
+*.apk
+*.obb
+*.so
+*.png
+*.wav
+*.log

@@ -1,0 +1,193 @@
+// PS5_GTALCS - the activity: boot order and the Java methods the game calls.
+// Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
+#include "game/app.h"
+
+#include "core/cpu.h"
+#include "core/elf.h"
+#include "core/log.h"
+#include "core/memory.h"
+#include "hle/apk.h"
+#include "hle/fs.h"
+#include "hle/gles.h"
+#include "hle/jni.h"
+
+#include <cstring>
+#include <filesystem>
+#include <memory>
+
+namespace lcs::hle {
+void install_ctype_data();
+void install_stdio_data();
+void install_misc_data();
+void name_main_thread();
+}  // namespace lcs::hle
+
+namespace lcs::app {
+
+namespace {
+
+constexpr const char* kGameLib = "lib/armeabi-v7a/libGTALcs.so";
+constexpr const char* kJniLib = "com/rockstargames/gtalcs/GTAJNIlib";
+constexpr const char* kWrapper = "com/rockstargames/hal/ActivityWrapper";
+constexpr const char* kCommon = "com/rockstargames/gtalcs/CommonAPI";
+
+std::unique_ptr<ElfModule> g_game;
+gaddr g_draw = 0, g_pause = 0, g_resume = 0;
+gaddr g_btn_down = 0, g_btn_up = 0, g_axis = 0;
+Pad g_pad_sent;
+
+gaddr entry(const char* name) {
+    gaddr a = g_game->find(name);
+    if (!a) LOGW("app: the game has no %s", name);
+    return a;
+}
+
+u64 call_jni(const char* name, std::initializer_list<u32> extra) {
+    gaddr f = entry(name);
+    if (!f) return 0;
+    std::vector<u32> args = {jni::env(), jni::find_class(kJniLib)};
+    args.insert(args.end(), extra);
+    LOGI("app: %s", name);
+    return Cpu::current().call(f, args);
+}
+
+// The Java methods the game calls back. Each is what the Android activity answered, for a
+// console that is always online-less, has a pad and no touch screen.
+void define_java(const Config& cfg) {
+    (void)cfg;
+    auto none = [](Cpu&, const jni::CallArgs&) -> u64 { return 0; };
+    jni::define(kWrapper, "getDeviceLocale", [](Cpu&, const jni::CallArgs&) -> u64 { return jni::new_string("en_US"); });
+    jni::define(kCommon, "GetDeviceLanguage", [](Cpu&, const jni::CallArgs&) -> u64 { return jni::new_string("en"); });
+    // The Android loading screen is a Java view over the game; the title has none to show.
+    jni::define(kCommon, "ShowLoadingScreen", none);
+    jni::define(kCommon, "ShowLoadingBar", none);
+    jni::define(kCommon, "HideLoadingScreen", none);
+    // The screen stays on and there is no Android UI to show or hide.
+    jni::define(kCommon, "setKeepScreenOn", none);
+    jni::define(kCommon, "setInUI", none);
+    // Videos (the intro) are Android MediaPlayer views. Not played yet: the game is told none is
+    // playing, which it treats as the video having ended.
+    jni::define(kCommon, "PlaylistInit", none);
+    jni::define(kCommon, "PlayVideo", [](Cpu&, const jni::CallArgs& a) -> u64 {
+        LOGI("app: video %s (not played)", jni::string_of(a.i(0)).c_str());
+        return 0;
+    });
+    jni::define(kCommon, "isVideoPlaying", none);
+    // Social Club's per-frame update and sign-out: nothing to do offline.
+    jni::define(kCommon, "CallSocialClubUpdate", none);
+    // Social Club: the Java side ran ActivityWrapper.main, whose native (hal::Main::main) builds the
+    // sign-in screens and sets gbSocialClubStarted; the game's start-up (gGameState 2) waits for that
+    // flag. The console has no Rockstar online service, so the game is told Social Club has started
+    // and stays signed out, which is the path the game takes when the player declines to sign in.
+    jni::define(kCommon, "StartSocialClub", [](Cpu&, const jni::CallArgs&) -> u64 {
+        if (gaddr f = g_game->find("gbSocialClubStarted")) {
+            *mem::ptr<u8>(f) = 1;
+            LOGI("app: Social Club started (offline)");
+        } else {
+            LOGE("app: the game has no gbSocialClubStarted");
+        }
+        return 0;
+    });
+}
+
+}  // namespace
+
+bool boot(const Config& cfg) {
+    if (!mem::init()) return false;
+    cpu::init();
+    hle::name_main_thread();
+    hle::install_ctype_data();
+    hle::install_stdio_data();
+    hle::install_misc_data();
+    jni::init();
+    define_java(cfg);
+
+    fs::mount(fs::kObbDir, cfg.obb_dir);
+    fs::mount(fs::kGameFiles, cfg.files_dir);
+    fs::mount(fs::kPrivateFiles, cfg.saves_dir);
+
+    if (!apk::open(cfg.apk)) return false;
+    std::vector<u8> so;
+    if (!apk::read(kGameLib, so)) {
+        LOGE("app: %s is not in the APK", kGameLib);
+        return false;
+    }
+    g_game = std::make_unique<ElfModule>();
+    if (!g_game->load("libGTALcs.so", so) || !g_game->relocate()) return false;
+    hle::report_missing();
+
+    if (!gl::load()) return false;
+    hle::egl_set_current_main();
+
+    g_game->run_constructors();
+
+    gaddr onload = entry("JNI_OnLoad");
+    if (onload) LOGI("app: JNI_OnLoad -> 0x%x", u32(Cpu::current().call(onload, {jni::vm(), 0})));
+
+    call_jni("Java_com_rockstargames_gtalcs_GTAJNIlib_setAssetManager", {jni::new_object("android/content/res/AssetManager")});
+    // setGameFilesDir adds one WAD (an OBB file) to g_WADFilePath; the activity passes the main
+    // OBB and then the patch OBB, by their full paths.
+    for (const char* kind : {"main.", "patch."}) {
+        std::string found;
+        std::error_code ec;
+        for (auto& e : std::filesystem::directory_iterator(cfg.obb_dir, ec)) {
+            std::string n = e.path().filename().string();
+            if (n.rfind(kind, 0) == 0 && n.size() > 4 && n.compare(n.size() - 4, 4, ".obb") == 0) found = n;
+        }
+        if (found.empty()) {
+            if (std::string(kind) == "main.") {
+                LOGE("app: no main.*.obb in %s", cfg.obb_dir.c_str());
+                return false;
+            }
+            continue;
+        }
+        LOGI("app: data file %s", found.c_str());
+        call_jni("Java_com_rockstargames_gtalcs_GTAJNIlib_setGameFilesDir", {jni::new_string(std::string(fs::kObbDir) + found)});
+    }
+    call_jni("Java_com_rockstargames_gtalcs_GTAJNIlib_setPrivateFilesDir", {jni::new_string(fs::kPrivateFiles)});
+    call_jni("Java_com_rockstargames_gtalcs_GTAJNIlib_setOSVersion", {19});
+    call_jni("Java_com_rockstargames_gtalcs_GTAJNIlib_setHasVibrator", {0});
+    call_jni("Java_com_rockstargames_gtalcs_GTAJNIlib_viewOnInit", {});
+    call_jni("Java_com_rockstargames_gtalcs_GTAJNIlib_setDisplaySize", {u32(cfg.width), u32(cfg.height)});
+    call_jni("Java_com_rockstargames_gtalcs_GTAJNIlib_viewOnResume", {});
+
+    // One pad, as the Java side reported a connected controller (GTAGLview.getNumberControllers).
+    call_jni("Java_com_rockstargames_gtalcs_GTAJNIlib_setNoJoysticks", {1});
+    g_btn_down = entry("Java_com_rockstargames_gtalcs_GTAJNIlib_onJoyButtonDown");
+    g_btn_up = entry("Java_com_rockstargames_gtalcs_GTAJNIlib_onJoyButtonUp");
+    g_axis = entry("Java_com_rockstargames_gtalcs_GTAJNIlib_setJoyAxis");
+
+    g_draw = entry("Java_com_rockstargames_gtalcs_GTAJNIlib_viewOnDrawFrame");
+    g_pause = entry("Java_com_rockstargames_gtalcs_GTAJNIlib_viewOnPause");
+    g_resume = entry("Java_com_rockstargames_gtalcs_GTAJNIlib_viewOnResume");
+    return g_draw != 0;
+}
+
+void frame(float ms) {
+    u32 bits;
+    std::memcpy(&bits, &ms, 4);
+    Cpu::current().call(g_draw, {jni::env(), jni::find_class(kJniLib), bits});
+}
+void set_pad(const Pad& pad) {
+    // The Java side queued these on the GL thread before the next onDrawFrame; so does this.
+    Cpu& c = Cpu::current();
+    u32 env = jni::env(), cls = jni::find_class(kJniLib);
+    unsigned changed = pad.buttons ^ g_pad_sent.buttons;
+    for (unsigned b = 0; b < 16; ++b) {
+        if (!(changed >> b & 1)) continue;
+        gaddr f = (pad.buttons >> b & 1) ? g_btn_down : g_btn_up;
+        if (f) c.call(f, {env, cls, 0, b});
+    }
+    for (unsigned a = 0; a < 6; ++a) {
+        if (pad.axes[a] == g_pad_sent.axes[a] || !g_axis) continue;
+        u32 bits;
+        std::memcpy(&bits, &pad.axes[a], 4);
+        c.call(g_axis, {env, cls, 0, a, bits});
+    }
+    g_pad_sent = pad;
+}
+
+void pause() { if (g_pause) Cpu::current().call(g_pause, {jni::env(), jni::find_class(kJniLib)}); }
+void resume() { if (g_resume) Cpu::current().call(g_resume, {jni::env(), jni::find_class(kJniLib)}); }
+
+}  // namespace lcs::app
