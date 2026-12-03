@@ -11,12 +11,17 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <vector>
+
+#include <x86intrin.h>
 
 namespace lcs {
 
@@ -40,7 +45,14 @@ struct Entry {
     bool warned = false;
 };
 std::mutex g_table_lock;
+// The import profile: TSC cycles and calls per import (svc number), every thread together.
+constexpr u32 kProfiled = layout::kThunkSize / 8;  // every svc number there can be
+std::atomic<u64> g_prof_cycles[kProfiled];
+std::atomic<u64> g_prof_calls[kProfiled];
 std::deque<Entry> g_entries;  // index = svc number; a deque keeps entries in place as it grows
+// Each import's entry, by svc number, for dispatch to read without the table lock (an entry, once
+// made, never moves or changes; the deque's own index may move as it grows).
+std::atomic<Entry*> g_entry_at[kProfiled];
 // HLE files register from their static constructors, which can run before this file's globals
 // exist: the registry is built on first use.
 std::unordered_map<std::string, HleFn>& registered() {
@@ -61,6 +73,7 @@ gaddr make_thunk(const std::string& name, HleFn fn) {
         std::abort();
     }
     g_entries.push_back({name, fn});
+    g_entry_at[index].store(&g_entries.back(), std::memory_order_release);
     gaddr at = layout::kThunkBase + index * 8;
     mem::write<u32>(at, kArmSvc | index);
     mem::write<u32>(at + 4, kArmBxLr);
@@ -363,23 +376,26 @@ void dispatch(u32 index, Cpu& cpu) {
         cpu.trap_return();
         return;
     }
-    Entry* e;
-    {
-        std::lock_guard lk(g_table_lock);
-        if (index >= g_entries.size()) {
-            LOGE("hle: svc #%u has no import", index);
-            cpu.dump("bad svc");
-            std::abort();
-        }
-        e = &g_entries[index];
+    Entry* e = index < kProfiled ? g_entry_at[index].load(std::memory_order_acquire) : nullptr;
+    if (!e) {
+        LOGE("hle: svc #%u has no import", index);
+        cpu.dump("bad svc");
+        std::abort();
     }
     if (e->fn) {
         LOGT("hle: %s(%08x, %08x, %08x, %08x)", e->name.c_str(), cpu.r(0), cpu.r(1), cpu.r(2), cpu.r(3));
         cpu.last_svc.store(index, std::memory_order_relaxed);
         cpu.hle_calls.fetch_add(1, std::memory_order_relaxed);
         cpu.in_hle.store(true, std::memory_order_relaxed);
+        u64 t0 = __rdtsc();
         e->fn(cpu);
+        u64 dt = __rdtsc() - t0;
         cpu.in_hle.store(false, std::memory_order_relaxed);
+        cpu.hle_cycles.fetch_add(dt, std::memory_order_relaxed);
+        if (index < kProfiled) {
+            g_prof_cycles[index].fetch_add(dt, std::memory_order_relaxed);
+            g_prof_calls[index].fetch_add(1, std::memory_order_relaxed);
+        }
         return;
     }
     if (!e->warned) {
@@ -428,6 +444,58 @@ void report_threads() {
              c->in_hle ? "blocked in" : "running guest code, last called", n.c_str(),
              static_cast<unsigned long long>(c->hle_calls.load()));
     }
+}
+
+void report_profile(int frames, int top) {
+    // TSC cycles per millisecond, from the time since the last report
+    using clock = std::chrono::steady_clock;
+    static clock::time_point s_t = clock::now();
+    static u64 s_tsc = __rdtsc();
+    static u64 s_main_cycles = 0;
+    auto now = clock::now();
+    u64 tsc = __rdtsc();
+    double ms = std::chrono::duration<double, std::milli>(now - s_t).count();
+    if (ms <= 0 || frames <= 0) return;
+    double per_ms = double(tsc - s_tsc) / ms;
+    s_t = now;
+    s_tsc = tsc;
+
+    u64 main_cycles = 0;
+    {
+        std::lock_guard lk(g_all_lock);
+        for (Cpu* c : g_all)
+            if (c->thread_id == 1) main_cycles = c->hle_cycles.load();
+    }
+    double main_ms = double(main_cycles - s_main_cycles) / per_ms / frames;
+    s_main_cycles = main_cycles;
+
+    struct Row { u32 index; u64 cycles, calls; };
+    std::vector<Row> rows;
+    u32 n;
+    {
+        std::lock_guard lk(g_table_lock);
+        n = std::min<u32>(u32(g_entries.size()), kProfiled);
+    }
+    for (u32 i = 1; i < n; ++i) {
+        u64 cy = g_prof_cycles[i].exchange(0, std::memory_order_relaxed);
+        u64 ca = g_prof_calls[i].exchange(0, std::memory_order_relaxed);
+        if (ca) rows.push_back({i, cy, ca});
+    }
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.cycles > b.cycles; });
+    std::string list;
+    for (int i = 0; i < top && i < int(rows.size()); ++i) {
+        std::string name;
+        {
+            std::lock_guard lk(g_table_lock);
+            name = g_entries[rows[i].index].name;
+        }
+        char buf[160];
+        std::snprintf(buf, sizeof buf, "%s%s %.2f ms x%llu", i ? ", " : "", name.c_str(),
+                      double(rows[i].cycles) / per_ms / frames,
+                      static_cast<unsigned long long>(rows[i].calls / u64(frames)));
+        list += buf;
+    }
+    LOGI("profile: main thread in imports %.2f ms a frame; per frame, all threads: %s", main_ms, list.c_str());
 }
 
 void set_guest_errno(u32 value) {

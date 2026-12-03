@@ -245,7 +245,9 @@ int main() {
         if (f > 1) stats.add(ms, ms_between(now, drawn), swap);
         if (f % 600 == 0) {
             auto end = clock::now();
+            int counted = stats.frames;
             stats.log_and_reset(f, ms_between(stats_start, end) / 1000.0);
+            cpu::report_profile(counted);
             stats_start = end;
         }
         if (now - last_flush > std::chrono::seconds(2)) {

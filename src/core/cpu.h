@@ -63,6 +63,7 @@ public:
     std::atomic<u32> last_svc{0};
     std::atomic<bool> in_hle{false};
     std::atomic<u64> hle_calls{0};
+    std::atomic<u64> hle_cycles{0};  // TSC cycles spent in imports (the profile)
 
     void dump(const char* why);  // registers and a short stack dump to the boot log
     void trap_return();          // internal: the return trap (thunk 0) ends the innermost call
@@ -88,6 +89,9 @@ void init();
 void set_code_cache_mb(unsigned main_mb, unsigned nested_mb);
 void set_guest_errno(u32 value);  // sets the calling thread's guest errno
 void report_threads();            // every guest thread's state, to the boot log
+// The import profile since the last call: the main thread's share of time in imports against the
+// game's own code, and the imports that took the most time (all threads), to the boot log; reset.
+void report_profile(int frames, int top = 12);
 }  // namespace cpu
 
 }  // namespace lcs

@@ -66,7 +66,9 @@ Optional settings go in `/data/lcs/settings.txt`, one `key=value` a line:
 
 Every 600 frames the boot log gets a line of frame times: the frame rate, how many frames came at
 120, 60 and 40 frames a second or slower, and where each frame's time went (the game's own work,
-flushing, waiting for the GPU, presenting).
+flushing, waiting for the GPU, presenting), and a profile line: how much of the game thread's
+time goes to the library calls it makes (OpenGL ES, libc, threads) and which of them cost the
+most.
 
 The picture goes through OpenGL ES on Zink on RADV (Vulkan): the game's GLES calls are run by
 Mesa's OpenGL ES on Zink, which draws with RADV, the Vulkan driver linked into the title. The
@@ -112,8 +114,10 @@ build's.
 
 On the console (build test-2922a25) the game ran for 16 minutes at 3840x2160: menus at 100 to 117
 frames a second, in game 63 to 70, with sound, until the pause menu's Social Club entry crashed
-it (that entry is gone since test-6bfc5ef). Not yet confirmed on a console: the pause menu, game
-settings and Quit since the offline change, the DualSense icons, and the glthread setting.
+it (that entry is gone since test-6bfc5ef). Build test-6932465 ran 17.5 minutes, opened the pause
+menu and closed through Quit. Its frame times showed the game thread holding the frame rate (19 to
+23 ms a frame in game, 45 to 55 fps), with the GPU never waited for and presenting free. Not yet
+confirmed on a console: the DualSense icons, and the glthread setting.
 
 ## Licence
 

@@ -131,6 +131,7 @@ int main(int argc, char** argv) {
         if (f % 60 == 0) {
             double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             LOGI("host: %d frames, %.1f fps average", f, f / s);
+            if (f % 600 == 0) cpu::report_profile(600);
         }
         if (f % 600 == 0 || f == frames) cpu::report_threads();
         // LCS_PEEK=off,off,...: bytes of the game image (offsets from its load address), for diagnosis.
