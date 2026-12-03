@@ -7,6 +7,7 @@
 #include <miniz.h>
 
 #include <mutex>
+#include <unordered_map>
 
 namespace lcs::apk {
 
@@ -15,6 +16,7 @@ std::mutex g_lock;
 mz_zip_archive g_zip{};
 bool g_open = false;
 std::string g_path;
+std::unordered_map<std::string, std::vector<std::uint8_t>> g_own;
 }  // namespace
 
 bool open(const std::string& path) {
@@ -30,6 +32,10 @@ bool open(const std::string& path) {
 
 bool read(const std::string& entry, std::vector<std::uint8_t>& out) {
     std::lock_guard lk(g_lock);
+    if (auto it = g_own.find(entry); it != g_own.end()) {
+        out = it->second;
+        return true;
+    }
     if (!g_open) return false;
     int idx = mz_zip_reader_locate_file(&g_zip, entry.c_str(), nullptr, 0);
     if (idx < 0) return false;
@@ -41,7 +47,13 @@ bool read(const std::string& entry, std::vector<std::uint8_t>& out) {
 
 bool exists(const std::string& entry) {
     std::lock_guard lk(g_lock);
+    if (g_own.count(entry)) return true;
     return g_open && mz_zip_reader_locate_file(&g_zip, entry.c_str(), nullptr, 0) >= 0;
+}
+
+void add_own(const std::string& entry, const std::uint8_t* data, std::size_t size) {
+    std::lock_guard lk(g_lock);
+    g_own[entry].assign(data, data + size);
 }
 
 std::string version_name() {

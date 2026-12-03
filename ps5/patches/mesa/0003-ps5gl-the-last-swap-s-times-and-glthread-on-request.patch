@@ -1,0 +1,134 @@
+From 9573146e847bffc313e1f7ab1a950248d2c64b36 Mon Sep 17 00:00:00 2001
+From: Press5elect <press5elect@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 20:00:24 +0000
+Subject: [PATCH] ps5gl: the last swap's times, and glthread on request
+
+ps5gl_last_swap_times says where a swap spent its time (finishing glthread's
+queue and flushing, waiting for the GPU's previous frame, presenting), so a
+program can log whether it is held by the CPU, the GPU or the display.
+ps5gl_enable_glthread turns on Mesa's glthread on the current context, as the
+DRI frontend does when driconf asks for it.
+---
+ src/gallium/frontends/ps5gl/ps5gl.c | 33 +++++++++++++++++++++++++++++
+ src/gallium/frontends/ps5gl/ps5gl.h | 12 +++++++++++
+ 2 files changed, 45 insertions(+)
+
+diff --git a/src/gallium/frontends/ps5gl/ps5gl.c b/src/gallium/frontends/ps5gl/ps5gl.c
+index b848a0f..a25635e 100644
+--- a/src/gallium/frontends/ps5gl/ps5gl.c
++++ b/src/gallium/frontends/ps5gl/ps5gl.c
+@@ -19,6 +19,7 @@
+ #include "util/u_inlines.h"
+ #include "util/u_memory.h"
+ #include "util/log.h"
++#include "util/os_time.h"
+ #include "zink/zink_kopper.h"
+ #include "zink/zink_public.h"
+ 
+@@ -39,6 +40,7 @@ struct ps5gl_surface {
+    struct pipe_resource *textures[ST_ATTACHMENT_COUNT];
+    struct pipe_fence_handle *throttle_fence;
+    bool dead;                           /* the swapchain is gone: made again at the next validate */
++   struct ps5gl_swap_times times;       /* the last swap's */
+ };
+ 
+ struct ps5gl_context {
+@@ -59,6 +61,12 @@ ps5gl_get_param(struct pipe_frontend_screen *fscreen, enum st_manager_param para
+    return 0;
+ }
+ 
++/* glthread's worker thread starting: nothing to tell (DRI only registers it with its HUD) */
++static void
++ps5gl_set_background_context(struct st_context *st, struct util_queue_monitoring *queue_info)
++{
++}
++
+ bool
+ ps5gl_init(void *get_instance_proc_addr)
+ {
+@@ -73,6 +81,7 @@ ps5gl_init(void *get_instance_proc_addr)
+    }
+    g.base.screen = screen;
+    g.base.get_param = ps5gl_get_param;
++   g.base.set_background_context = ps5gl_set_background_context;
+    int core, compat, es1;
+    st_api_query_versions(&g.base, &g.options, &core, &compat, &es1, &g.es_version);
+    mesa_logi("ps5gl: %s, OpenGL ES %d.%d", screen->get_name(screen), g.es_version / 10,
+@@ -321,6 +330,7 @@ ps5gl_swap_buffers(struct ps5gl_surface *s)
+    struct ps5gl_context *c = st->frontend_context;
+    struct pipe_screen *screen = g.base.screen;
+ 
++   int64_t t0 = os_time_get_nano();
+    _mesa_glthread_finish(st->ctx);
+    struct pipe_resource *back = NULL;
+    simple_mtx_lock(&s->lock);
+@@ -333,13 +343,19 @@ ps5gl_swap_buffers(struct ps5gl_surface *s)
+     * frame queued behind the GPU, then present. */
+    struct pipe_fence_handle *fence = NULL;
+    st_context_flush(st, ST_FLUSH_END_OF_FRAME, &fence, before_flush, c);
++   int64_t t1 = os_time_get_nano();
+    if (s->throttle_fence) {
+       screen->fence_finish(screen, NULL, s->throttle_fence, OS_TIMEOUT_INFINITE);
+       screen->fence_reference(screen, &s->throttle_fence, NULL);
+    }
+    s->throttle_fence = fence;
++   int64_t t2 = os_time_get_nano();
+ 
+    screen->flush_frontbuffer(screen, st->pipe, back, 0, 0, s, 0, NULL);
++   int64_t t3 = os_time_get_nano();
++   s->times.flush_ns = t1 - t0;
++   s->times.gpu_wait_ns = t2 - t1;
++   s->times.present_ns = t3 - t2;
+    bool ok = zink_kopper_check(back);
+    if (!ok) {
+       mesa_loge("ps5gl: the swapchain was lost; making it again");
+@@ -354,6 +370,23 @@ ps5gl_swap_buffers(struct ps5gl_surface *s)
+    return ok;
+ }
+ 
++bool
++ps5gl_enable_glthread(struct ps5gl_context *c)
++{
++   if (!c || st_api_get_current() != c->st)
++      return false;
++   if (!c->st->ctx->GLThread.enabled)
++      _mesa_glthread_init(c->st->ctx);
++   return c->st->ctx->GLThread.enabled;
++}
++
++void
++ps5gl_last_swap_times(const struct ps5gl_surface *s, struct ps5gl_swap_times *times)
++{
++   if (s && times)
++      *times = s->times;
++}
++
+ void *
+ ps5gl_get_proc_address(const char *name)
+ {
+diff --git a/src/gallium/frontends/ps5gl/ps5gl.h b/src/gallium/frontends/ps5gl/ps5gl.h
+index 54834a8..0ed5b0d 100644
+--- a/src/gallium/frontends/ps5gl/ps5gl.h
++++ b/src/gallium/frontends/ps5gl/ps5gl.h
+@@ -52,6 +52,18 @@ bool ps5gl_swap_buffers(struct ps5gl_surface *surface);
+ 
+ void *ps5gl_get_proc_address(const char *name);
+ 
++/* Mesa's glthread (OpenGL calls marshalled to a second thread) on ctx, which must be current on
++ * the calling thread. Returns whether it is on. */
++bool ps5gl_enable_glthread(struct ps5gl_context *ctx);
++
++/* Where the last ps5gl_swap_buffers on this surface spent its time, in nanoseconds: finishing
++ * glthread's queue and flushing the frame, waiting for the GPU to finish the frame before it
++ * (at most one frame is queued), and presenting (which waits for a swapchain image). */
++struct ps5gl_swap_times {
++   unsigned long long flush_ns, gpu_wait_ns, present_ns;
++};
++void ps5gl_last_swap_times(const struct ps5gl_surface *surface, struct ps5gl_swap_times *times);
++
+ #ifdef __cplusplus
+ }
+ #endif
+-- 
+2.43.0
+

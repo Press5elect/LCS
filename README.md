@@ -26,6 +26,9 @@ What the loader does differently from the phone:
   are logged, not opened.
 - **Quit** in the game's menu closes the title.
 - **Controls** go through the game's own gamepad support (the numbering its Java side used).
+- **DualSense button icons.** The game's controller icons (an Android pad's A/B/X/Y, Back and
+  Start) are replaced by the title's own Cross, Circle, Square, Triangle, OPTIONS and touch pad
+  glyphs (drawn by `tools/make-glyphs.py`; nothing of the game's), wherever the game shows them.
 - **ETC1 textures** are decoded to RGB8 when they are loaded, exactly; checked against Mesa's
   decoder by `tests/etc1_check.cpp`.
 - **Videos** are not played yet: the game is told the intro has ended.
@@ -54,6 +57,16 @@ boot log and waits: close it with the PS button.
 | L3, R3, sticks, D-pad | the same |
 | Options | Start |
 | Touch pad (press) | Back |
+
+Optional settings go in `/data/lcs/settings.txt`, one `key=value` a line:
+
+| Setting | What it does |
+| --- | --- |
+| `glthread=1` | Mesa's glthread: the game's OpenGL calls are handed to a second CPU thread. Off by default until a console run shows it helps. |
+
+Every 600 frames the boot log gets a line of frame times: the frame rate, how many frames came at
+120, 60 and 40 frames a second or slower, and where each frame's time went (the game's own work,
+flushing, waiting for the GPU, presenting).
 
 The picture goes through OpenGL ES on Zink on RADV (Vulkan): the game's GLES calls are run by
 Mesa's OpenGL ES on Zink, which draws with RADV, the Vulkan driver linked into the title. The
@@ -97,7 +110,10 @@ textures, subtitles and sound. Built with `-DLCS_GFX=ps5gl -DLCS_PS5GL=<ps5gl bu
 draws through the same ps5gl and Zink as the console (on lavapipe), and its pictures match the EGL
 build's.
 
-The PS5 build compiles, links and is signed, but **nothing has run on a console yet**.
+On the console (build test-2922a25) the game ran for 16 minutes at 3840x2160: menus at 100 to 117
+frames a second, in game 63 to 70, with sound, until the pause menu's Social Club entry crashed
+it (that entry is gone since test-6bfc5ef). Not yet confirmed on a console: the pause menu, game
+settings and Quit since the offline change, the DualSense icons, and the glthread setting.
 
 ## Licence
 

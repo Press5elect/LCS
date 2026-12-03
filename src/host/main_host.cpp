@@ -44,6 +44,7 @@ int main(int argc, char** argv) {
     app::Config cfg;
     std::string data = "./lcs-data";
     int frames = 600, shot_every = 0;
+    bool glthread = false;  // --glthread: Mesa's glthread (the ps5gl build)
     float step_ms = 0;   // --step-ms: a fixed frame time passed to the game (and slept), 0 = real time
     // --press F:B[:N]: hold button B (the game's numbering, app::Button) from frame F for N frames.
     struct Press { int frame, button, length; };
@@ -58,6 +59,7 @@ int main(int argc, char** argv) {
         else if (a == "--shot-every") shot_every = std::atoi(next().c_str());
         else if (a == "--size") std::sscanf(next().c_str(), "%dx%d", &cfg.width, &cfg.height);
         else if (a == "--trace") log::set_trace(true);
+        else if (a == "--glthread") glthread = true;
         else if (a == "--step-ms") step_ms = std::strtof(next().c_str(), nullptr);
         else if (a == "--press") {
             Press p{0, 0, 6};
@@ -78,6 +80,7 @@ int main(int argc, char** argv) {
     LOGI("PS5_GTALCS host build, %dx%d", cfg.width, cfg.height);
 
     if (!gfx::init(cfg.width, cfg.height)) return 1;
+    if (glthread) LOGI("host: glthread %s", gfx::enable_glthread() ? "on" : "not available");
     if (!app::boot(cfg)) {
         LOGE("host: boot failed");
         log::close();

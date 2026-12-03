@@ -96,4 +96,7 @@ bool read_frame(std::vector<std::uint8_t>& rgba) {
     return true;
 }
 
+bool swap_times(SwapTimes&) { return false; }
+bool enable_glthread() { return false; }
+
 }  // namespace lcs::gfx

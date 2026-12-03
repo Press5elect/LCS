@@ -103,4 +103,15 @@ bool read_frame(std::vector<std::uint8_t>& rgba) {
     return true;
 }
 
+bool swap_times(SwapTimes& t) {
+    ps5gl_swap_times st{};
+    ps5gl_last_swap_times(g_surface, &st);
+    t.flush_ms = st.flush_ns / 1e6;
+    t.gpu_ms = st.gpu_wait_ns / 1e6;
+    t.present_ms = st.present_ns / 1e6;
+    return true;
+}
+
+bool enable_glthread() { return ps5gl_enable_glthread(g_main); }
+
 }  // namespace lcs::gfx

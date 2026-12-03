@@ -43,5 +43,9 @@ own licences, which are kept as they are; the terms above do not apply to them:
   OpenAL Soft (kcat/openal-soft)   LGPL-2.0-or-later
   miniz (richgel999/miniz)         MIT
 
+The DualSense button glyphs (src/game/glyphs.inc, made by tools/make-glyphs.py) are Press5elect's
+own drawings; their labels are set in DejaVu Sans Bold (the DejaVu fonts' licence: free use,
+including rendering text into images).
+
 No game files are part of PS5_GTALCS. The player supplies the game's APK and OBB files from their
 own copy; nothing from them is in this repository or in a build.

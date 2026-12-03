@@ -158,6 +158,52 @@ void remove_online_menu_entries() {
 // unreachable-network answer is: not signed in, no network, nothing to send or fetch. The loading
 // screen functions in the same class are the game's own UI and stay. GetRockstarId stays too: it
 // reads what the device cached (nothing here), and save names are built from it.
+// ---- DualSense glyphs ------------------------------------------------------------------------------
+// The Android game knows one controller look, an Android pad's (A/B/X/Y, Back, Start): its
+// hud_tut_controller_* textures. Every sprite of those is made by CreateSprite(name), from
+// Touchscreen::Initialize and from GetSpriteForString (the button icons inside text). The hook
+// makes the same sprite, from the title's own glyph of that button instead (tools/make-glyphs.py:
+// Cross, Circle, Square, Triangle, OPTIONS, the touch pad, L1...): a name the game's texture
+// database lacks, so the game loads it as a PNG from the APK's assets, where the title adds it.
+#include "game/glyphs.inc"
+
+constexpr const char kIconPrefix[] = "hud_tut_controller_";
+constexpr const char kGlyphPrefix[] = "lcs_dualsense_";
+gaddr g_new = 0, g_sprite_ctor = 0, g_sprite_set = 0;
+
+void create_sprite(Cpu& c) {
+    const char* name = mem::str(c.arg(0));
+    std::string use = name ? name : "";
+    if (use.rfind(kIconPrefix, 0) == 0) {
+        std::string button = use.substr(sizeof kIconPrefix - 1);
+        for (const auto& g : kGlyphs)
+            if (button == g.name) use = kGlyphPrefix + button;
+    }
+    // CreateSprite's own body: new CSprite2d, its constructor, SetTextureNoDictionary(name)
+    gaddr sprite = gaddr(c.call(g_new, {4}));
+    c.call(g_sprite_ctor, {sprite});
+    if (mem::read<u32>(sprite) == 0) {
+        gaddr text = mem::heap_alloc(u32(use.size() + 1));
+        std::memcpy(mem::g2h(text), use.c_str(), use.size() + 1);
+        c.call(g_sprite_set, {sprite, text});
+        mem::heap_free(text);
+    }
+    c.ret(sprite);
+}
+
+void use_dualsense_glyphs() {
+    g_new = g_game->find("_Znwj");
+    g_sprite_ctor = g_game->find("_ZN9CSprite2dC2Ev");
+    g_sprite_set = g_game->find("_ZN9CSprite2d22SetTextureNoDictionaryEPKc");
+    if (!g_new || !g_sprite_ctor || !g_sprite_set || !g_game->hook("_Z12CreateSpritePKcb", create_sprite)) {
+        LOGW("app: the game's controller icons stay (CreateSprite not found)");
+        return;
+    }
+    for (const auto& g : kGlyphs)
+        apk::add_own(std::string("assets/Textures_Shared/touch_fe/") + kGlyphPrefix + g.name + ".png", g.png, g.size);
+    LOGI("app: DualSense glyphs for %d controller icons", int(sizeof kGlyphs / sizeof *kGlyphs));
+}
+
 void go_offline() {
     auto zero = [](Cpu& c) { c.ret(0); };
     static const char* const kOnline[] = {
@@ -210,6 +256,7 @@ bool boot(const Config& cfg) {
     if (!g_game->load("libGTALcs.so", so) || !g_game->relocate()) return false;
     hle::report_missing();
     go_offline();
+    use_dualsense_glyphs();
 
     if (!gl::load()) return false;
     hle::egl_set_current_main();

@@ -23,4 +23,11 @@ void* get_proc(const char* name);
 void present();  // the frame the game just drew is finished
 bool read_frame(std::vector<std::uint8_t>& rgba);  // the default framebuffer, top row first
 
+// Where the last present() spent its time, in milliseconds (false where the backend can't say):
+// flushing the frame, waiting for the GPU to finish the frame before it, presenting it.
+struct SwapTimes { double flush_ms = 0, gpu_ms = 0, present_ms = 0; };
+bool swap_times(SwapTimes& t);
+// Mesa's glthread on the calling thread's current context (false where it is not available).
+bool enable_glthread();
+
 }  // namespace lcs::gfx
