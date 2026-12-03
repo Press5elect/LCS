@@ -43,6 +43,7 @@ int main(int argc, char** argv) {
     std::string data = "./lcs-ios-data";
     int frames = 600, shot_every = 0;
     int pace_fps = 0;
+    int trace_first = 0, trace_last = -1;  // --trace-frames FIRST-LAST: the import trace for those frames only
     std::vector<unsigned long long> peeks;
     struct Press { std::string button; int first, last; };
     std::vector<Press> presses;  // scripted controller input (testing)  // the game's file addresses (0x1xxxxxxxx) to print at the end
@@ -66,6 +67,7 @@ int main(int argc, char** argv) {
         }
         else if (a == "--fps") pace_fps = std::atoi(next().c_str());
         else if (a == "--trace") log::set_trace(true);
+        else if (a == "--trace-frames") std::sscanf(next().c_str(), "%d-%d", &trace_first, &trace_last);
         else if (a == "--unsafe-fp") cfg.unsafe_fp = true;
         else {
             std::fprintf(stderr, "unknown option %s\n", a.c_str());
@@ -104,6 +106,8 @@ int main(int argc, char** argv) {
             std::this_thread::sleep_until(next_frame);
         }
         s_frame.store(f);
+        if (f == trace_first) { LOGI("host: trace on at frame %d", f); log::set_trace(true); }
+        if (f == trace_last + 1) { log::set_trace(false); LOGI("host: trace off at frame %d", f); }
         if (!presses.empty()) {
             ios::gamecontroller::Pad p;
             p.connected = true;

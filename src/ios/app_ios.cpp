@@ -154,6 +154,21 @@ bool boot(const Config& cfg) {
             LOGI("app: game load (offline: no sign-in)");
             c.call(s_game_load_cb, {});
         });
+        // The gate before a new game (Rockstar's service decides whether play may start; the Swift
+        // code then sends the delegate FinishGate and, when it passed, StartGame, or the
+        // BeforeLoad pair). Offline, the gate always passes.
+        objc::method(base, "implShowGate", [](Cpu64& c) {
+            LOGI("app: the play gate (offline: passed)");
+            objc::id self = objc::id(c.x(0));
+            objc::send(self, "FinishGate");
+            objc::send(self, "StartGame");
+        });
+        objc::method(base, "implShowGateBeforeLoad", [](Cpu64& c) {
+            LOGI("app: the play gate before loading (offline: passed)");
+            objc::id self = objc::id(c.x(0));
+            objc::send(self, "FinishGate");
+            objc::send(self, "StartGameBeforeLoad");
+        });
     }
     LOGI("app: the game's operator new at 0x%llx, delete at 0x%llx", (unsigned long long)ex("__Znwm"),
          (unsigned long long)ex("__ZdlPv"));

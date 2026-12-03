@@ -418,6 +418,7 @@ void msgsend(Cpu64& c) {
         c.dump("bad receiver");
         return nil_result(c);
     }
+    LOGT("objc: [%s %s]", cls->name.c_str(), sel_name(gaddr(c.x(1))));
     dispatch(c, cls, gaddr(c.x(1)));
 }
 

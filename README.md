@@ -90,8 +90,9 @@ pause button. `/data/lcs-ios/settings.txt` takes `glthread=0` (off; on by defaul
 `unsafe_fp=1` (Dynarmic's unsafe FP; off by default, untested on the console) and
 `resolution=WxH`.
 
-On the PC build (`gtalcs-ios-host`) the iOS game boots, shows the title screen and is driven
-through its menus by the controller. Not yet done: the intro video (skipped), CoreGraphics text
+On the PC build (`gtalcs-ios-host`) the iOS game boots, is driven through its menus by the
+controller, and starts a new game: the opening cutscene with subtitles, then play in the world.
+Rockstar's "play gate" before a new game is answered offline (passed). Not yet done: the intro video (skipped), CoreGraphics text
 for the few screens that draw with it. Not yet run on a console.
 
 ## Building the PS5 build
