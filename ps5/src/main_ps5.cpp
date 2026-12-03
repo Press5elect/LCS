@@ -8,8 +8,9 @@
 // /data/lcs/boot.log.
 //
 // /data/lcs/settings.txt (optional), one key=value a line:
-//   glthread=1   Mesa's glthread: the game's OpenGL calls are handed to a second thread (off by
-//                default until a console run shows it helps)
+//   glthread=0      Mesa's glthread off (on: the game's OpenGL calls go to a second thread)
+//   fast_poll=0     the main thread's 1 ms polling sleeps as the game asks (on: 100 us)
+//   unsafe_fp=0     Dynarmic's exact floating point (on: its unsafe FP optimisations)
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/cpu.h"
 #include "core/gfx.h"
@@ -116,39 +117,6 @@ std::map<std::string, std::string> read_settings(const std::string& path) {
     return out;
 }
 
-// Frame times over a stretch of frames, for the boot log: where each frame went (the game's own
-// work on this thread, flushing, waiting for the GPU, presenting) and how long frames were apart.
-struct FrameStats {
-    int frames = 0;
-    double game = 0, game_max = 0, flush = 0, gpu = 0, gpu_max = 0, present = 0, present_max = 0;
-    double interval_max = 0;
-    int at120 = 0, at60 = 0, at40 = 0, slower = 0;  // frame intervals by the display cadence they made
-    void add(double interval, double game_ms, const gfx::SwapTimes& t) {
-        ++frames;
-        game += game_ms;
-        game_max = std::max(game_max, game_ms);
-        flush += t.flush_ms;
-        gpu += t.gpu_ms;
-        gpu_max = std::max(gpu_max, t.gpu_ms);
-        present += t.present_ms;
-        present_max = std::max(present_max, t.present_ms);
-        interval_max = std::max(interval_max, interval);
-        if (interval < 10.0) ++at120;
-        else if (interval < 18.5) ++at60;
-        else if (interval < 26.5) ++at40;
-        else ++slower;
-    }
-    void log_and_reset(int frame, double seconds) {
-        if (!frames) return;
-        double n = frames;
-        LOGI("frames %d: %.1f fps; intervals <=8.3 ms %d, <=16.7 %d, <=25 %d, longer %d (max %.1f ms); "
-             "game %.2f ms (max %.2f), flush %.2f, GPU wait %.2f (max %.2f), present %.2f (max %.2f)",
-             frame, frames / seconds, at120, at60, at40, slower, interval_max, game / n, game_max,
-             flush / n, gpu / n, gpu_max, present / n, present_max);
-        *this = FrameStats{};
-    }
-};
-
 [[noreturn]] void stay(const char* why) {
     // Nothing to run: say why and wait for the player to close the title (the PS button).
     LOGE("%s", why);
@@ -183,8 +151,9 @@ int main() {
     if (count_obbs(folder) < 2) LOGW("files: expected main.*.obb and patch.*.obb beside the APK");
 
     auto settings = read_settings(data + "/settings.txt");
-    const bool glthread = settings["glthread"] == "1";
-    LOGI("settings: glthread=%d", glthread ? 1 : 0);
+    auto on = [&](const char* key) { return settings.count(key) ? settings[key] != "0" : true; };
+    const bool glthread = on("glthread");
+    LOGI("settings: glthread=%d fast_poll=%d unsafe_fp=%d", glthread, on("fast_poll"), on("unsafe_fp"));
 
     if (!gfx::init(1920, 1080)) stay("graphics did not start (see the lines above)");
     if (glthread) LOGI("gfx: glthread %s", gfx::enable_glthread() ? "on" : "not available");
@@ -193,6 +162,8 @@ int main() {
     cfg.obb_dir = folder;
     cfg.files_dir = data + "/files";
     cfg.saves_dir = data + "/saves";
+    cfg.fast_poll = on("fast_poll");
+    cfg.unsafe_fp = on("unsafe_fp");
     cfg.width = gfx::width();
     cfg.height = gfx::height();
     // The game's Quit: the shell closes the title (never exit(): see platform.c)
@@ -222,33 +193,21 @@ int main() {
         }
     }).detach();
 
-    using clock = std::chrono::steady_clock;
-    auto ms_between = [](clock::time_point a, clock::time_point b) {
-        return std::chrono::duration<double, std::milli>(b - a).count();
-    };
-    auto t0 = clock::now();
-    auto last = t0, last_flush = t0, stats_start = t0;
-    FrameStats stats;
+    auto t0 = std::chrono::steady_clock::now();
+    auto last = t0, last_flush = t0;
     for (int f = 1;; ++f) {
-        auto now = clock::now();
-        float ms = float(ms_between(last, now));
+        auto now = std::chrono::steady_clock::now();
+        float ms = std::chrono::duration<float, std::milli>(now - last).count();
         last = now;
         pad p{};
         pad_poll(&p);
         s_frame.store(f);
         app::set_pad(to_game(p));
         app::frame(ms > 100.f ? 100.f : ms);
-        auto drawn = clock::now();
         gfx::present();  // waits for the display's vertical blank
-        gfx::SwapTimes swap;
-        gfx::swap_times(swap);
-        if (f > 1) stats.add(ms, ms_between(now, drawn), swap);
         if (f % 600 == 0) {
-            auto end = clock::now();
-            int counted = stats.frames;
-            stats.log_and_reset(f, ms_between(stats_start, end) / 1000.0);
-            cpu::report_profile(counted);
-            stats_start = end;
+            double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            LOGI("%d frames, %.1f fps average", f, f / s);
         }
         if (now - last_flush > std::chrono::seconds(2)) {
             log::flush();

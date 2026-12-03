@@ -45,6 +45,7 @@ int main(int argc, char** argv) {
     std::string data = "./lcs-data";
     int frames = 600, shot_every = 0;
     bool glthread = false;  // --glthread: Mesa's glthread (the ps5gl build)
+    bool profile = false;   // --profile: a line a thread every 600 frames (cpu::report_profile)
     float step_ms = 0;   // --step-ms: a fixed frame time passed to the game (and slept), 0 = real time
     // --press F:B[:N]: hold button B (the game's numbering, app::Button) from frame F for N frames.
     struct Press { int frame, button, length; };
@@ -60,6 +61,9 @@ int main(int argc, char** argv) {
         else if (a == "--size") std::sscanf(next().c_str(), "%dx%d", &cfg.width, &cfg.height);
         else if (a == "--trace") log::set_trace(true);
         else if (a == "--glthread") glthread = true;
+        else if (a == "--fast-poll") cfg.fast_poll = true;
+        else if (a == "--unsafe-fp") cfg.unsafe_fp = true;
+        else if (a == "--profile") profile = true;
         else if (a == "--step-ms") step_ms = std::strtof(next().c_str(), nullptr);
         else if (a == "--press") {
             Press p{0, 0, 6};
@@ -79,6 +83,7 @@ int main(int argc, char** argv) {
     log::open((data + "/boot.log").c_str());
     LOGI("PS5_GTALCS host build, %dx%d", cfg.width, cfg.height);
 
+    cpu::set_profiling(profile);
     if (!gfx::init(cfg.width, cfg.height)) return 1;
     if (glthread) LOGI("host: glthread %s", gfx::enable_glthread() ? "on" : "not available");
     if (!app::boot(cfg)) {
@@ -131,7 +136,7 @@ int main(int argc, char** argv) {
         if (f % 60 == 0) {
             double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             LOGI("host: %d frames, %.1f fps average", f, f / s);
-            if (f % 600 == 0) cpu::report_profile(600);
+            if (profile && f % 600 == 0) cpu::report_profile(600);
         }
         if (f % 600 == 0 || f == frames) cpu::report_threads();
         // LCS_PEEK=off,off,...: bytes of the game image (offsets from its load address), for diagnosis.

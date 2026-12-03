@@ -64,6 +64,8 @@ public:
     std::atomic<bool> in_hle{false};
     std::atomic<u64> hle_calls{0};
     std::atomic<u64> hle_cycles{0};  // TSC cycles spent in imports (the profile)
+    std::unique_ptr<std::atomic<u64>[]> import_cycles;  // the same, per import (svc number)
+    u64 reported_cycles = 0;         // hle_cycles at the last profile report
 
     void dump(const char* why);  // registers and a short stack dump to the boot log
     void trap_return();          // internal: the return trap (thunk 0) ends the innermost call
@@ -89,9 +91,14 @@ void init();
 void set_code_cache_mb(unsigned main_mb, unsigned nested_mb);
 void set_guest_errno(u32 value);  // sets the calling thread's guest errno
 void report_threads();            // every guest thread's state, to the boot log
-// The import profile since the last call: the main thread's share of time in imports against the
-// game's own code, and the imports that took the most time (all threads), to the boot log; reset.
-void report_profile(int frames, int top = 12);
+// The profile since the last call, to the boot log, a line per guest thread: its time a frame in
+// the game's own code and in imports (calls into OpenGL ES, libc, threads), and the imports that
+// took the most of it; then reset.
+void report_profile(int frames, int top = 5);
+// Dynarmic's unsafe floating-point optimisations (FMA unfused, reduced-error estimates, NaNs not
+// made exact), as other emulators offer them; set before any guest code runs.
+void set_unsafe_fp(bool on);
+void set_profiling(bool on);  // the import profile (report_profile); off: imports are not timed
 }  // namespace cpu
 
 }  // namespace lcs

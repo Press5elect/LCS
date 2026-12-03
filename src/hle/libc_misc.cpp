@@ -5,6 +5,7 @@
 
 #include "core/elf.h"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -202,8 +203,19 @@ HLE(nanosleep) {
     std::this_thread::sleep_for(d);
     c.ret(0);
 }
+// The game's main (render) thread waits for its other threads by polling: usleep(1000) between
+// looks (lglSleep(1), in lglRenderQueue::flushCommandsAndResources and the loaders). Each wait then
+// ends up to a whole poll late, plus however much the host oversleeps. With fast polling the main
+// thread looks every 100 microseconds instead; other threads, and longer sleeps, are unchanged.
+namespace {
+std::atomic<bool> g_fast_poll{false};
+}
+void set_fast_poll(bool on) { g_fast_poll = on; }
+
 HLE(usleep) {
-    std::this_thread::sleep_for(std::chrono::microseconds(A(c, 0)));
+    u32 us = A(c, 0);
+    if (us > 100 && us <= 2000 && c.thread_id == 1 && g_fast_poll.load(std::memory_order_relaxed)) us = 100;
+    std::this_thread::sleep_for(std::chrono::microseconds(us));
     c.ret(0);
 }
 HLE(gmtime) {

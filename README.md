@@ -58,17 +58,14 @@ boot log and waits: close it with the PS button.
 | Options | Start |
 | Touch pad (press) | Back |
 
-Optional settings go in `/data/lcs/settings.txt`, one `key=value` a line:
+Optional settings go in `/data/lcs/settings.txt`, one `key=value` a line. All three speed-ups are
+on unless turned off there:
 
-| Setting | What it does |
+| Setting | What turning it off does |
 | --- | --- |
-| `glthread=1` | Mesa's glthread: the game's OpenGL calls are handed to a second CPU thread. Off by default until a console run shows it helps. |
-
-Every 600 frames the boot log gets a line of frame times: the frame rate, how many frames came at
-120, 60 and 40 frames a second or slower, and where each frame's time went (the game's own work,
-flushing, waiting for the GPU, presenting), and a profile line: how much of the game thread's
-time goes to the library calls it makes (OpenGL ES, libc, threads) and which of them cost the
-most.
+| `glthread=0` | Mesa's glthread off: the game's OpenGL calls run on the game's render thread instead of a second CPU thread. |
+| `fast_poll=0` | The render thread waits for the game's other threads with the 1 ms polling sleeps the game asks for, instead of 100 microsecond ones. |
+| `unsafe_fp=0` | The CPU emulation's exact floating point, instead of Dynarmic's faster unsafe floating-point optimisations. |
 
 The picture goes through OpenGL ES on Zink on RADV (Vulkan): the game's GLES calls are run by
 Mesa's OpenGL ES on Zink, which draws with RADV, the Vulkan driver linked into the title. The

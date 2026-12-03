@@ -15,6 +15,8 @@ struct Config {
     std::string saves_dir;  // its private folder (saves)
     int width = 1920, height = 1080;
     std::function<void()> quit;  // the game's Quit (the menu's): close the program; empty: ignored
+    bool fast_poll = false;      // the main thread's short polling sleeps at 100 us (libc_misc.cpp)
+    bool unsafe_fp = false;      // Dynarmic's unsafe floating-point optimisations (cpu::set_unsafe_fp)
 };
 
 // The game's own gamepad numbering (what its Java side passed to onJoyButtonDown/Up after mapping

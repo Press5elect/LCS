@@ -20,6 +20,7 @@ void install_ctype_data();
 void install_stdio_data();
 void install_misc_data();
 void name_main_thread();
+void set_fast_poll(bool on);
 }  // namespace lcs::hle
 
 namespace lcs::app {
@@ -234,6 +235,8 @@ void go_offline() {
 
 bool boot(const Config& cfg) {
     if (!mem::init()) return false;
+    cpu::set_unsafe_fp(cfg.unsafe_fp);
+    hle::set_fast_poll(cfg.fast_poll);
     cpu::init();
     hle::name_main_thread();
     hle::install_ctype_data();
