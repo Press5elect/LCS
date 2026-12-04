@@ -21,6 +21,8 @@ struct Config {
     // The 3D scene's resolution as a share of the display's (1: full, 2: supersampled); the game
     // itself caps the scene at 1920 pixels wide.
     float render_scale = 1.0f;
+    // A Cheats entry in the pause menus, leading to the game's own cheats page
+    bool cheats = true;
 };
 
 bool boot(const Config& cfg);  // on the render thread, with the GL context current

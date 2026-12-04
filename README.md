@@ -87,7 +87,14 @@ again once, at the first start of this version (the menu's own choices are kept 
 | `render_scale=F` | The 3D scene's resolution as a share of the display's (default 1; 2: twice the width and height, supersampled). |
 | `draw_distance=F` | The game's draw distance (default: its own, 1.0 on High; above 1 draws farther). |
 | `msaa=N` | Multisample anti-aliasing on the 3D scene, 2, 4 or 8 samples (default 0: off; not yet tried on a console). |
+| `smaa=1` | SMAA (preset High) on the finished picture, menus and HUD included (default 0: off; not yet tried on a console). |
+| `cheats=0` | No Cheats entry in the pause menu (by default it is there). |
 | `profile=1` | Every 600 frames, where each thread's frame time goes: the game's own code and each call it makes. |
+
+The pause menu has a Cheats entry, after Resume. It opens the game's own cheats page, which the
+release keeps but no menu leads to: Invincibility, three weapon sets, armour, wanted level up and
+down, fast and slow time, four kinds of weather, fast weather, a slow clock, and one more the game
+names itself. Choosing a cheat runs it and returns to the game.
 
 The game's GL calls run on Mesa's glthread, beside the game's own thread. The title answers the
 few questions the game and the title's own GL layer ask of GL (which buffer is bound at each draw,
@@ -119,8 +126,8 @@ pause button. `/data/lcs-ios/settings.txt` takes `glthread=0` (off; on by defaul
 `unsafe_fp=1` (Dynarmic's unsafe FP; off by default, untested on the console), `skip_tap=0`
 ("Tap To Continue" waits for Cross again; by default the game goes straight to the main menu) and
 `resolution=WxH`, `fps=N` (default: the rate the game asks for, 60; `fps=0`: unpaced) and
-`anisotropy=N` (default 16; 1: off), and `render_scale=F`, `msaa=N` and `profile=1` as in the
-Android build (its 3D scene is drawn at the display's full resolution). The game's PVRTC textures
+`anisotropy=N` (default 16; 1: off), and `render_scale=F`, `msaa=N`, `smaa=1`, `cheats=0` and
+`profile=1` as in the Android build (its 3D scene is drawn at the display's full resolution). The game's PVRTC textures
 are decoded on the CPU when they load, about three times faster than before and on four threads
 for large ones. The main and pause menus have a Quit tile, which closes the
 title after the game's "Are you sure?".

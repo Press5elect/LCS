@@ -3,6 +3,7 @@
 #include "core/gfx.h"
 
 #include "core/log.h"
+#include "gfx/smaa.h"
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -78,7 +79,10 @@ bool make_current(Context ctx) {
 
 void* get_proc(const char* name) { return reinterpret_cast<void*>(eglGetProcAddress(name)); }
 
-void present() { eglSwapBuffers(g_dpy, g_surface); }
+void present() {
+    smaa::apply(g_w, g_h, get_proc);
+    eglSwapBuffers(g_dpy, g_surface);
+}
 
 bool read_frame(std::vector<std::uint8_t>& rgba) {
     rgba.resize(size_t(g_w) * g_h * 4);

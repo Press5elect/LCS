@@ -20,10 +20,13 @@
 //   draw_distance=F the game's draw distance (default: its own, 1.0 on High detail; above 1 draws farther)
 //   msaa=N          multisample anti-aliasing on the 3D scene, 2, 4 or 8 samples (default 0: off; untested on
 //                   a console)
+//   cheats=0        no Cheats entry in the pause menu (default: there, leading to the game's own cheats page)
+//   smaa=1          SMAA (preset high) on the finished frame (default 0: off; untested on a console)
 //   profile=1       every 600 frames, where each thread's frame time goes (the game's code, each import)
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/cpu.h"
 #include "core/gfx.h"
+#include "gfx/smaa.h"
 #include "hle/gl_msaa.h"
 #include "core/log.h"
 #include "hle/gles.h"
@@ -168,18 +171,19 @@ int main() {
     auto num = [&](const char* key, int def) { return settings.count(key) ? std::atoi(settings[key].c_str()) : def; };
     const bool glthread = on("glthread");
     auto real = [&](const char* key, float def) { return settings.count(key) ? std::strtof(settings[key].c_str(), nullptr) : def; };
-    const int fps = num("fps", 60), anisotropy = num("anisotropy", 16), msaa = num("msaa", 0);
+    const int fps = num("fps", 60), anisotropy = num("anisotropy", 16), msaa = num("msaa", 0), smaa = num("smaa", 0);
     const bool profile = settings.count("profile") && settings["profile"] != "0";
     const float render_scale = real("render_scale", 1.0f), draw_distance = real("draw_distance", 0.0f);
-    LOGI("settings: glthread=%d fast_poll=%d unsafe_fp=%d skip_tap=%d fps=%d anisotropy=%d render_scale=%.2f "
-         "draw_distance=%.2f msaa=%d profile=%d",
-         glthread, on("fast_poll"), on("unsafe_fp"), on("skip_tap"), fps, anisotropy, render_scale, draw_distance, msaa,
+    LOGI("settings: glthread=%d fast_poll=%d unsafe_fp=%d skip_tap=%d cheats=%d fps=%d anisotropy=%d render_scale=%.2f "
+         "draw_distance=%.2f msaa=%d smaa=%d profile=%d",
+         glthread, on("fast_poll"), on("unsafe_fp"), on("skip_tap"), on("cheats"), fps, anisotropy, render_scale, draw_distance, msaa, smaa,
          profile);
     gl::set_anisotropy(anisotropy);
 
     if (!gfx::init(1920, 1080)) stay("graphics did not start (see the lines above)");
     if (glthread) LOGI("gfx: glthread %s", gfx::enable_glthread() ? "on" : "not available");
     gl_msaa::request(msaa, gfx::width(), gfx::height());
+    gfx::smaa::set_enabled(smaa != 0);
     app::Config cfg;
     cfg.apk = apk;
     cfg.obb_dir = folder;
@@ -188,6 +192,7 @@ int main() {
     cfg.fast_poll = on("fast_poll");
     cfg.unsafe_fp = on("unsafe_fp");
     cfg.skip_tap_to_continue = on("skip_tap");
+    cfg.cheats = on("cheats");
     cfg.render_scale = render_scale;
     cfg.draw_distance = draw_distance;
     cfg.width = gfx::width();

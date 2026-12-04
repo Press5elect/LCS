@@ -28,6 +28,8 @@ struct Config {
     // The CPU's maximum clock the game is told (kHz), which sets its device class and so its
     // default detail level: the console's 3.5 GHz makes it AndroidVeryHigh (High detail).
     unsigned cpu_max_khz = 3500000;
+    // A Cheats entry in the pause menus, leading to the game's own cheats page
+    bool cheats = true;
 };
 
 // The game's own gamepad numbering (what its Java side passed to onJoyButtonDown/Up after mapping

@@ -129,6 +129,15 @@ def stage(app, vulkan, mesa_dir):
         copyright=["Copyright 2013-2014 RAD Game Tools and Valve Software", "Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC"],
         artifacts=["eboot.bin"], texts="licenses/miniz/", source=dict(remote=remote, revision=rev, dirty=False)))
 
+    # SMAA: its shader and lookup textures, kept in src/gfx/smaa/ as published
+    copy(ROOT / "src/gfx/smaa/LICENSE.txt", out / "smaa/LICENSE.txt")
+    parts.append(dict(
+        id="smaa", name="SMAA, the anti-aliasing filter (smaa=1)", licence="MIT",
+        copyright=["Copyright (C) 2013 Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro, Diego Gutierrez"],
+        artifacts=["eboot.bin"], texts="licenses/smaa/",
+        source=dict(remote="https://github.com/iryoku/smaa", revision="71c806a838bdd7d517df19192a20f0c61b3ca29d", dirty=False,
+                    copy="src/gfx/smaa/")))
+
     # Mesa: RADV, Zink, the GL state tracker and ps5gl, from PS5_Mesa at its pin plus ps5/patches/mesa
     provenance = (mesa_dir / "PROVENANCE.txt").read_text() if (mesa_dir / "PROVENANCE.txt").exists() else ""
     m = re.search(r"^revision: ([0-9a-f]{40})", provenance, re.M)

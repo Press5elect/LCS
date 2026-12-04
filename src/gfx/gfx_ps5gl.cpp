@@ -5,6 +5,7 @@
 #include "core/gfx.h"
 
 #include "core/log.h"
+#include "gfx/smaa.h"
 
 #include <ps5gl.h>
 
@@ -84,6 +85,7 @@ bool make_current(Context ctx) {
 void* get_proc(const char* name) { return ps5gl_get_proc_address(name); }
 
 void present() {
+    smaa::apply(g_w, g_h, get_proc);
     if (!ps5gl_swap_buffers(g_surface)) LOGW("gfx: present failed");
 }
 

@@ -20,9 +20,13 @@
 //   render_scale=F       the 3D scene's resolution as a share of the display's (default 1: full; 2: supersampled)
 //   msaa=N               multisample anti-aliasing on the 3D scene, 2, 4 or 8 samples (default 0: off;
 //                        untested on a console)
+//   cheats=0             no Cheats entry in the pause menu (default: there, leading to the game's own
+//                        cheats page)
+//   smaa=1               SMAA (preset high) on the finished frame (default 0: off; untested on a console)
 //   profile=1            every 600 frames, where each thread's frame time goes (the game's code, each import)
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/gfx.h"
+#include "gfx/smaa.h"
 #include "hle/gl_msaa.h"
 #include "core/log.h"
 #include "core/status_screen.h"
@@ -167,20 +171,21 @@ int main() {
     const bool unsafe_fp = flag("unsafe_fp", false);
     const bool skip_tap = flag("skip_tap", true);
     auto num = [&](const char* key, int def) { return settings.count(key) ? std::atoi(settings[key].c_str()) : def; };
-    const int fps = num("fps", -1), anisotropy = num("anisotropy", 16), msaa = num("msaa", 0);  // fps -1: what the game asks for
+    const int fps = num("fps", -1), anisotropy = num("anisotropy", 16), msaa = num("msaa", 0), smaa = num("smaa", 0);  // fps -1: what the game asks for
     const bool profile = flag("profile", false);
     const float render_scale = settings.count("render_scale") ? std::strtof(settings["render_scale"].c_str(), nullptr) : 1.0f;
     int w = 1920, h = 1080;
     if (settings.count("resolution")) std::sscanf(settings["resolution"].c_str(), "%dx%d", &w, &h);
-    LOGI("settings: glthread=%d unsafe_fp=%d skip_tap=%d resolution=%dx%d fps=%s anisotropy=%d render_scale=%.2f msaa=%d "
-         "profile=%d",
-         glthread, unsafe_fp, skip_tap, w, h, fps < 0 ? "game" : std::to_string(fps).c_str(), anisotropy, render_scale,
-         msaa, profile);
+    LOGI("settings: glthread=%d unsafe_fp=%d skip_tap=%d cheats=%d resolution=%dx%d fps=%s anisotropy=%d render_scale=%.2f msaa=%d "
+         "smaa=%d profile=%d",
+         glthread, unsafe_fp, skip_tap, flag("cheats", true), w, h, fps < 0 ? "game" : std::to_string(fps).c_str(), anisotropy, render_scale,
+         msaa, smaa, profile);
     ios::gl::set_anisotropy(anisotropy);
 
     if (!gfx::init(w, h)) stay("graphics did not start (see the lines above)");
     if (glthread) LOGI("gfx: glthread %s", gfx::enable_glthread() ? "on" : "not available");
     gl_msaa::request(msaa, gfx::width(), gfx::height());
+    gfx::smaa::set_enabled(smaa != 0);
     g_screen = true;
     status::show("STARTING", -1, {"LOOKING FOR THE GAME"});
 
@@ -219,6 +224,7 @@ int main() {
     cfg.scale = cfg.height >= 2160 ? 4.0 : 2.0;
     cfg.unsafe_fp = unsafe_fp;
     cfg.skip_tap_to_continue = skip_tap;
+    cfg.cheats = flag("cheats", true);
     cfg.render_scale = render_scale;
     // Quit Game, Yes: the shell closes the title (never exit(): see platform.c)
     cfg.quit = [] {

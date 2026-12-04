@@ -271,6 +271,48 @@ void remove_online_menu_entries(const macho::Image& game) {
     }
 }
 
+
+// Cheats: both releases keep the game's own cheats page (screen 58, MM_CHET: Invincibility and a row
+// for each cheat, action 127 with the cheat's number; choosing one runs it through DoMobileCheat
+// and returns to the game, in-game only) and every cheat enabled (IsCheatEnabled returns 1), but
+// no menu leads to that page. A "Cheats" entry (action 2: go to screen 58) is added to the pause
+// menus (the screens with Resume, FEI_RES), after Resume. cheats=0 in settings.txt leaves it out.
+void add_cheats_menu_entry(const macho::Image& game) {
+    constexpr u32 kScreen = 0x8cc, kHeader = 0x34, kEntry = 20, kEntries = (kScreen - kHeader) / kEntry;
+    constexpr u32 kScreens = 72;
+    const gaddr table = gaddr(game.to_guest(0x10039800cull));
+    const u8* base = static_cast<const u8*>(mem::g2h(table));
+    if (std::memcmp(base + 1 * kScreen, "FEP_STA", 8) != 0) return;  // not this version's table
+    constexpr u32 kCheatsScreen = 58;
+    if (std::memcmp(base + kCheatsScreen * kScreen, "MM_CHET", 8) != 0) {
+        LOGW("app: cheats: screen 58 is not the cheats page in this version; no Cheats entry");
+        return;
+    }
+    for (u32 sc = 0; sc < kScreens; ++sc) {
+        u8* first = static_cast<u8*>(mem::g2h(table + sc * kScreen + kHeader));
+        u32 count = 0, resume = kEntries;
+        bool has = false;
+        while (count < kEntries) {
+            const u8* e = first + count * kEntry;
+            bool empty = true;
+            for (u32 i = 0; i < kEntry; ++i) empty = empty && e[i] == 0;
+            if (empty) break;
+            if (std::memcmp(e + 4, "FEI_RES", 8) == 0 && resume == kEntries) resume = count;
+            has = has || std::memcmp(e + 4, "MM_CHET", 8) == 0;
+            ++count;
+        }
+        if (resume == kEntries || has || count + 1 >= kEntries) continue;
+        u8* e = first + (resume + 1) * kEntry;
+        std::memmove(e + kEntry, e, (count - resume - 1) * kEntry);
+        const u32 action = 2, slot = 0, target = kCheatsScreen;  // 2: go to the target screen
+        std::memcpy(e, &action, 4);
+        std::memcpy(e + 4, "MM_CHET\0", 8);
+        std::memcpy(e + 12, &slot, 4);
+        std::memcpy(e + 16, &target, 4);
+        LOGI("app: menu screen %u: Cheats added after Resume", sc);
+    }
+}
+
 bool boot(const Config& cfg) {
     if (!mem::init()) return false;
     cpu64::set_unsafe_fp(cfg.unsafe_fp);
@@ -347,6 +389,7 @@ bool boot(const Config& cfg) {
     }
     use_dualsense_glyphs(game);
     remove_online_menu_entries(game);
+    if (cfg.cheats) add_cheats_menu_entry(game);
     g_quit = cfg.quit;
     quit_from_menu(game);
     use_render_scale(game, cfg.render_scale);

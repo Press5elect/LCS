@@ -4,6 +4,7 @@
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/cpu.h"
 #include "core/gfx.h"
+#include "gfx/smaa.h"
 #include "hle/gl_msaa.h"
 #include "core/memory.h"
 #include "core/log.h"
@@ -18,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -44,7 +46,8 @@ void screenshot(const std::string& path) {
 int main(int argc, char** argv) {
     app::Config cfg;
     std::string data = "./lcs-data";
-    int frames = 600, shot_every = 0, msaa = 0;
+    std::set<int> shot_at;
+    int frames = 600, shot_every = 0, msaa = 0, smaa = 0;
     bool glthread = false;  // --glthread: Mesa's glthread (the ps5gl build)
     bool profile = false;   // --profile: a line a thread every 600 frames (cpu::report_profile)
     float step_ms = 0;   // --step-ms: a fixed frame time passed to the game (and slept), 0 = real time
@@ -59,14 +62,17 @@ int main(int argc, char** argv) {
         else if (a == "--data") data = next();
         else if (a == "--frames") frames = std::atoi(next().c_str());
         else if (a == "--shot-every") shot_every = std::atoi(next().c_str());
+        else if (a == "--shot-at") shot_at.insert(std::atoi(next().c_str()));
         else if (a == "--size") std::sscanf(next().c_str(), "%dx%d", &cfg.width, &cfg.height);
         else if (a == "--trace") log::set_trace(true);
         else if (a == "--glthread") glthread = true;
         else if (a == "--fast-poll") cfg.fast_poll = true;
         else if (a == "--unsafe-fp") cfg.unsafe_fp = true;
+        else if (a == "--no-cheats") cfg.cheats = false;
         else if (a == "--no-skip-tap") cfg.skip_tap_to_continue = false;  // "Tap To Continue" waits
         else if (a == "--profile") profile = true;
         else if (a == "--msaa") msaa = std::atoi(next().c_str());
+        else if (a == "--smaa") smaa = 1;
         else if (a == "--render-scale") cfg.render_scale = std::strtof(next().c_str(), nullptr);
         else if (a == "--draw-distance") cfg.draw_distance = std::strtof(next().c_str(), nullptr);
         else if (a == "--cpu-khz") cfg.cpu_max_khz = unsigned(std::strtoul(next().c_str(), nullptr, 10));
@@ -92,6 +98,7 @@ int main(int argc, char** argv) {
     cpu::set_profiling(profile);
     if (!gfx::init(cfg.width, cfg.height)) return 1;
     gl_msaa::request(msaa, gfx::width(), gfx::height());
+    gfx::smaa::set_enabled(smaa != 0);
     if (glthread) LOGI("host: glthread %s", gfx::enable_glthread() ? "on" : "not available");
     if (!app::boot(cfg)) {
         LOGE("host: boot failed");
@@ -138,8 +145,11 @@ int main(int argc, char** argv) {
         app::frame(ms > 100.f ? 100.f : ms);
         // The picture is read before it is presented: after a swap a swapchain's next image holds
         // nothing yet.
-        if (shot_every && f % shot_every == 0) screenshot(data + "/shots/frame" + std::to_string(f) + ".png");
+        const bool shot = (shot_every && f % shot_every == 0) || shot_at.count(f);
+        if (shot && smaa) screenshot(data + "/shots/frame" + std::to_string(f) + "-before-smaa.png");
         gfx::present();
+        // after present: SMAA runs in it, and the off-screen surface keeps its contents
+        if (shot) screenshot(data + "/shots/frame" + std::to_string(f) + ".png");
         if (f % 60 == 0) {
             double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             LOGI("host: %d frames, %.1f fps average", f, f / s);

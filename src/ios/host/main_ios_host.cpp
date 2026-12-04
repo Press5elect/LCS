@@ -5,6 +5,7 @@
 //   gtalcs-ios-host --bundle <Payload/lcs.app> --data <dir> [--frames N] [--fps N] [--press BUTTON:FIRST-LAST]... [--shot-every N] [--trace]
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/gfx.h"
+#include "gfx/smaa.h"
 #include "hle/gl_msaa.h"
 #include "core/log.h"
 #include "core/stream_stats.h"
@@ -22,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -90,7 +92,8 @@ void screenshot(const std::string& path) {
 int main(int argc, char** argv) {
     ios::app::Config cfg;
     std::string data = "./lcs-ios-data";
-    int frames = 600, shot_every = 0, msaa = 0, sample_first = 0, sample_last = -1;
+    std::set<int> shot_at;
+    int frames = 600, shot_every = 0, msaa = 0, smaa = 0, sample_first = 0, sample_last = -1;
     std::string sample_file;
     int pace_fps = 0;
     int trace_first = 0, trace_last = -1;  // --trace-frames FIRST-LAST: the import trace for those frames only
@@ -106,6 +109,7 @@ int main(int argc, char** argv) {
         else if (a == "--data") data = next();
         else if (a == "--frames") frames = std::atoi(next().c_str());
         else if (a == "--shot-every") shot_every = std::atoi(next().c_str());
+        else if (a == "--shot-at") shot_at.insert(std::atoi(next().c_str()));
         else if (a == "--size") std::sscanf(next().c_str(), "%dx%d", &cfg.width, &cfg.height);
         else if (a == "--scale") cfg.scale = std::atof(next().c_str());
         else if (a == "--peek") peeks.push_back(std::strtoull(next().c_str(), nullptr, 0));
@@ -127,7 +131,9 @@ int main(int argc, char** argv) {
             sample_file = next();
         }
         else if (a == "--msaa") msaa = std::atoi(next().c_str());
+        else if (a == "--smaa") smaa = 1;
         else if (a == "--render-scale") cfg.render_scale = std::strtof(next().c_str(), nullptr);
+        else if (a == "--no-cheats") cfg.cheats = false;
         else if (a == "--no-skip-tap") cfg.skip_tap_to_continue = false;  // "Tap To Continue" waits
         else {
             std::fprintf(stderr, "unknown option %s\n", a.c_str());
@@ -140,6 +146,7 @@ int main(int argc, char** argv) {
     LOGI("PS5_GTALCS iOS host build, %dx%d", cfg.width, cfg.height);
     if (!gfx::init(cfg.width, cfg.height)) return 1;
     gl_msaa::request(msaa, gfx::width(), gfx::height());
+    gfx::smaa::set_enabled(smaa != 0);
     if (!ipa_file.empty()) {  // the console title's first start: unpacking with the status screen
         int updates = 0;
         bool ok = ios::ipa::unpack(ipa_file, data, [&](const ios::ipa::Progress& p) {
@@ -207,8 +214,11 @@ int main(int argc, char** argv) {
             ios::gamecontroller::set_pad(p);
         }
         ios::app::frame();
-        if (shot_every && f % shot_every == 0) screenshot(data + "/shots/frame" + std::to_string(f) + ".png");
+        const bool shot = (shot_every && f % shot_every == 0) || shot_at.count(f);
+        if (shot && smaa) screenshot(data + "/shots/frame" + std::to_string(f) + "-before-smaa.png");
         gfx::present();
+        // after present: SMAA runs in it, and the off-screen surface keeps its contents
+        if (shot) screenshot(data + "/shots/frame" + std::to_string(f) + ".png");
         if (f % 60 == 0) {
             double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             LOGI("host: %d frames, %.1f fps average", f, f / s);
