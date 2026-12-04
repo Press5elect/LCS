@@ -1010,13 +1010,26 @@ constexpr u32 kFileMagic = 0x46494C45;
 std::mutex g_file_lock;
 std::vector<std::FILE*> g_files{nullptr};
 
-gaddr wrap(std::FILE* f) {
+// The title's own files (add_own_file), and the open ones: an index in g_files whose FILE is null
+struct OwnFile { const u8* data; size_t size; };
+std::map<std::string, OwnFile> g_own;  // bundle-relative path -> bytes
+struct MemFile { const u8* data; size_t size, pos; bool eof; };
+std::map<u32, MemFile> g_mem;
+
+gaddr wrap(std::FILE* f, const MemFile* m = nullptr) {
     std::lock_guard lk(g_file_lock);
     gaddr g = mem::heap_calloc(1, 152);  // sizeof(FILE) on Darwin
     mem::write<u32>(g, kFileMagic);
     mem::write<u32>(g + 4, u32(g_files.size()));
+    if (m) g_mem[u32(g_files.size())] = *m;
     g_files.push_back(f);
     return g;
+}
+// The memory file behind a guest FILE, or null (call with g_file_lock held)
+MemFile* mem_file(gaddr g) {
+    if (!g || mem::read<u32>(g) != kFileMagic) return nullptr;
+    auto it = g_mem.find(mem::read<u32>(g + 4));
+    return it != g_mem.end() ? &it->second : nullptr;
 }
 std::FILE* host_file(gaddr g) {
     if (!g || mem::read<u32>(g) != kFileMagic) return nullptr;
@@ -1040,9 +1053,30 @@ HLE_DATA("___stdoutp", stdoutp) {
     return s;
 }
 
+void add_own_file(const std::string& rel, const void* data, size_t size) {
+    std::lock_guard lk(g_file_lock);
+    g_own[rel] = {static_cast<const u8*>(data), size};
+}
+
 HLE(_fopen) {
     std::string p = host_path(c.str(0));
     std::string mode = c.str(1);
+    if (mode.find_first_of("wa+") == std::string::npos) {
+        const std::string bundle = host_bundle_dir() + "/";
+        if (p.compare(0, bundle.size(), bundle) == 0) {
+            OwnFile own{};
+            {
+                std::lock_guard lk(g_file_lock);
+                auto it = g_own.find(p.substr(bundle.size()));
+                if (it != g_own.end()) own = it->second;
+            }
+            if (own.data) {
+                LOGT("libc: fopen(%s, %s) -> the title's own (%zu bytes)", c.str(0), mode.c_str(), own.size);
+                MemFile m{own.data, own.size, 0, false};
+                return c.ret(wrap(nullptr, &m));
+            }
+        }
+    }
     std::FILE* f = std::fopen(p.c_str(), mode.c_str());
     if (!f && mode.find_first_of("wa") != std::string::npos) {
         // the game's save folders: made on first write
@@ -1063,10 +1097,24 @@ HLE(_fclose) {
     std::FILE* f = host_file(c.g(0));
     if (f && f != stderr && f != stdout) std::fclose(f);
     std::lock_guard lk(g_file_lock);
-    if (c.g(0)) g_files[mem::read<u32>(c.g(0) + 4)] = nullptr;
+    if (c.g(0)) {
+        g_files[mem::read<u32>(c.g(0) + 4)] = nullptr;
+        g_mem.erase(mem::read<u32>(c.g(0) + 4));
+    }
     c.ret(0);
 }
 HLE(_fread) {
+    {
+        std::lock_guard lk(g_file_lock);
+        if (MemFile* m = mem_file(c.g(3))) {
+            size_t sz = size_t(c.x(1)), n = size_t(c.x(2));
+            size_t items = sz ? std::min(n, (m->size - m->pos) / sz) : 0;
+            std::memcpy(mem::g2h(c.g(0)), m->data + m->pos, items * sz);
+            m->pos += items * sz;
+            if (items < n) m->eof = true;
+            return c.ret(items);
+        }
+    }
     std::FILE* f = host_file(c.g(3));
     c.ret(f ? std::fread(mem::g2h(c.g(0)), size_t(c.x(1)), size_t(c.x(2)), f) : 0);
 }
@@ -1075,16 +1123,39 @@ HLE(_fwrite) {
     c.ret(f ? std::fwrite(mem::g2h(c.g(0)), size_t(c.x(1)), size_t(c.x(2)), f) : 0);
 }
 HLE(_fseek) {
+    {
+        std::lock_guard lk(g_file_lock);
+        if (MemFile* m = mem_file(c.g(0))) {
+            s64 base = c.x(2) == 1 ? s64(m->pos) : c.x(2) == 2 ? s64(m->size) : 0;
+            s64 to = base + s64(c.x(1));
+            if (to < 0) return c.ret(u64(-1));
+            m->pos = std::min(size_t(to), m->size);
+            m->eof = false;
+            return c.ret(0);
+        }
+    }
     std::FILE* f = host_file(c.g(0));
     c.ret(f ? u64(s64(fseeko(f, off_t(s64(c.x(1))), int(c.x(2))))) : u64(-1));
 }
 HLE_ALIAS(_fseeko, _fseek);
 HLE(_ftell) {
+    {
+        std::lock_guard lk(g_file_lock);
+        if (MemFile* m = mem_file(c.g(0))) return c.ret(m->pos);
+    }
     std::FILE* f = host_file(c.g(0));
     c.ret(f ? u64(s64(ftello(f))) : u64(-1));
 }
 HLE_ALIAS(_ftello, _ftell);
 HLE(_rewind) {
+    {
+        std::lock_guard lk(g_file_lock);
+        if (MemFile* m = mem_file(c.g(0))) {
+            m->pos = 0;
+            m->eof = false;
+            return;
+        }
+    }
     if (std::FILE* f = host_file(c.g(0))) std::rewind(f);
 }
 HLE(_fflush) {
@@ -1092,14 +1163,32 @@ HLE(_fflush) {
     c.ret(0);
 }
 HLE(_feof) {
+    {
+        std::lock_guard lk(g_file_lock);
+        if (MemFile* m = mem_file(c.g(0))) return c.ret(m->eof ? 1 : 0);
+    }
     std::FILE* f = host_file(c.g(0));
     c.ret(f ? std::feof(f) != 0 : 1);
 }
 HLE(_ferror) {
+    {
+        std::lock_guard lk(g_file_lock);
+        if (mem_file(c.g(0))) return c.ret(0);
+    }
     std::FILE* f = host_file(c.g(0));
     c.ret(f ? std::ferror(f) != 0 : 1);
 }
 HLE(_fgetc) {
+    {
+        std::lock_guard lk(g_file_lock);
+        if (MemFile* m = mem_file(c.g(0))) {
+            if (m->pos >= m->size) {
+                m->eof = true;
+                return c.ret(u64(s64(EOF)));
+            }
+            return c.ret(m->data[m->pos++]);
+        }
+    }
     std::FILE* f = host_file(c.g(0));
     c.ret(u64(s64(f ? std::fgetc(f) : EOF)));
 }

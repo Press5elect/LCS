@@ -1,152 +1,96 @@
 #!/usr/bin/env python3
-# PS5_GTALCS - the DualSense button glyphs the title shows in place of the game's own controller
-# icons (an Android pad's A/B/X/Y, Back and Start).
+# PS5_GTALCS - the DualSense button glyphs the titles show in place of the games' own controller
+# icons (an Android pad's or an MFi pad's A/B/X/Y, Back and Start).
 #
 #   tools/make-glyphs.py [PREVIEW_DIR]   -> src/game/glyphs.inc (PNG files as byte arrays)
 #
-# Drawn here from plain shapes (circles, lines, a triangle, a square, rounded boxes) and DejaVu Sans
-# Bold for the labels: nothing is taken from the game or from anyone's artwork. Each glyph is a dark
-# disc or pill with a light rim and a white symbol, 256 pixels high (sharp at 2160p).
+# The glyphs are Press5elect's artwork, tools/glyphs/dualsense-buttons.png (a sheet of 5 x 4
+# buttons on a green background), used as drawn: each button is cut out of its cell, the green
+# background around it keyed out, and the result scaled to 256 pixels high (sharp at 2160p).
+# Nothing is taken from the game. Both titles use the same glyphs: the Android title through its
+# APK overlay (src/game/app.cpp), the iOS title through its bundle overlay (src/ios/app_ios.cpp).
 # Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 
 import io
-import math
 import os
 import sys
 
-from PIL import Image, ImageDraw, ImageFont
+import numpy as np
+from PIL import Image, ImageFilter
 
-S = 256            # glyph height
-SS = 4             # supersampling
-FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-FILL = (24, 24, 28, 225)
-RIM = (235, 235, 240, 255)
-INK = (250, 250, 250, 255)
+S = 256  # glyph height
 
-
-def canvas(width=S):
-    img = Image.new("RGBA", (width * SS, S * SS), (0, 0, 0, 0))
-    return img, ImageDraw.Draw(img)
-
-
-def finish(img):
-    return img.resize((img.width // SS, img.height // SS), Image.LANCZOS)
-
-
-def disc(d, w=S):
-    k = SS
-    d.ellipse([6 * k, 6 * k, (w - 6) * k, (S - 6) * k], fill=FILL, outline=RIM, width=8 * k)
-
-
-def pill(d, w):
-    k = SS
-    d.rounded_rectangle([6 * k, 30 * k, (w - 6) * k, (S - 30) * k], radius=(S - 60) // 2 * k,
-                        fill=FILL, outline=RIM, width=8 * k)
-
-
-def label(d, text, w=S, size=110):
-    font = ImageFont.truetype(FONT, size * SS)
-    box = d.textbbox((0, 0), text, font=font)
-    x = (w * SS - (box[2] - box[0])) / 2 - box[0]
-    y = (S * SS - (box[3] - box[1])) / 2 - box[1]
-    d.text((x, y), text, font=font, fill=INK)
-
-
-def face(symbol):
-    img, d = canvas()
-    disc(d)
-    k, c, r, t = SS, S / 2 * SS, 62 * SS, 14 * SS
-    if symbol == "cross":
-        a = r * 0.78
-        d.line([c - a, c - a, c + a, c + a], fill=INK, width=t)
-        d.line([c - a, c + a, c + a, c - a], fill=INK, width=t)
-    elif symbol == "circle":
-        d.ellipse([c - r * 0.82, c - r * 0.82, c + r * 0.82, c + r * 0.82], outline=INK, width=t)
-    elif symbol == "square":
-        a = r * 0.7
-        d.rectangle([c - a, c - a, c + a, c + a], outline=INK, width=t)
-    elif symbol == "triangle":
-        a = r * 0.95
-        pts = [(c + a * math.sin(math.radians(ang)), c + 8 * k - a * math.cos(math.radians(ang)))
-               for ang in (0, 120, 240)]
-        d.line(pts + [pts[0], pts[1]], fill=INK, width=t, joint="curve")
-    return finish(img)
-
-
-def shoulder(text):
-    img, d = canvas()
-    disc(d)
-    label(d, text, size=100)
-    return finish(img)
-
-
-def stick(text):
-    img, d = canvas()
-    disc(d)
-    k, c = SS, S / 2 * SS
-    d.ellipse([c - 70 * k, c - 70 * k, c + 70 * k, c + 70 * k], outline=INK, width=6 * k)
-    label(d, text, size=92)
-    return finish(img)
-
-
-def dpad(direction):
-    img, d = canvas()
-    disc(d)
-    k, c = SS, S / 2 * SS
-    arm, half = 78 * k, 26 * k
-    # the cross outline, the pressed arm filled
-    d.rectangle([c - half, c - arm, c + half, c + arm], outline=INK, width=6 * k)
-    d.rectangle([c - arm, c - half, c + arm, c + half], outline=INK, width=6 * k)
-    d.rectangle([c - half + 6 * k, c - half + 6 * k, c + half - 6 * k, c + half - 6 * k], fill=FILL)
-    box = {"up": [c - half, c - arm, c + half, c - half], "down": [c - half, c + half, c + half, c + arm],
-           "left": [c - arm, c - half, c - half, c + half], "right": [c + half, c - half, c + arm, c + half]}
-    d.rectangle(box[direction], fill=INK)
-    return finish(img)
-
-
-def options():
-    # The OPTIONS button: three short lines, as on the pad
-    img, d = canvas()
-    disc(d)
-    k, c = SS, S / 2 * SS
-    for dy in (-34, 0, 34):
-        d.line([c - 50 * k, c + dy * k, c + 50 * k, c + dy * k], fill=INK, width=14 * k)
-    return finish(img)
-
-
-def touchpad():
-    img, d = canvas()
-    disc(d)
-    k, c = SS, S / 2 * SS
-    d.rounded_rectangle([c - 80 * k, c - 46 * k, c + 80 * k, c + 46 * k], radius=18 * k, outline=INK,
-                        width=12 * k)
-    return finish(img)
-
-
-# The game's names (Touchscreen::Initialize, GetSpriteForString) -> the glyph that replaces each.
-# The pad maps Cross to the game's A, Circle to B, Square to X, Triangle to Y, OPTIONS to Start and
-# the touch pad's click to Back (ps5/src/main_ps5.cpp).
-GLYPHS = {
-    "AButton": lambda: face("cross"), "BButton": lambda: face("circle"),
-    "XButton": lambda: face("square"), "YButton": lambda: face("triangle"),
-    "AButtonLarge": lambda: face("cross"), "BButtonLarge": lambda: face("circle"),
-    "XButtonLarge": lambda: face("square"), "YButtonLarge": lambda: face("triangle"),
-    "L1": lambda: shoulder("L1"), "L2": lambda: shoulder("L2"),
-    "R1": lambda: shoulder("R1"), "R2": lambda: shoulder("R2"),
-    "LeftStick": lambda: stick("L"), "RightStick": lambda: stick("R"),
-    "DUp": lambda: dpad("up"), "DDown": lambda: dpad("down"),
-    "DLeft": lambda: dpad("left"), "DRight": lambda: dpad("right"),
-    "Start": options, "Back": touchpad,
+# The sheet's cells, in reading order (row, column), as the artwork has them
+SHEET = "tools/glyphs/dualsense-buttons.png"
+COLS = [(25, 267), (304, 544), (583, 824), (860, 1103), (1139, 1380)]
+ROWS = [(26, 273), (290, 546), (567, 815), (835, 1084)]
+CELL = {
+    "cross_blue": (0, 0), "cross_pink": (0, 1), "circle": (0, 2), "circle_2": (0, 3), "touchpad": (0, 4),
+    "dpad_1": (1, 0), "dpad_2": (1, 1), "dpad_3": (1, 2), "dpad_4": (1, 3), "l1": (1, 4),
+    "l2": (2, 0), "l3": (2, 1), "r1": (2, 2), "r2": (2, 3), "r3": (2, 4),
+    "options": (3, 0), "square_blue": (3, 1), "square_pink": (3, 2), "triangle_green": (3, 3),
+    "triangle_cyan": (3, 4),
 }
+
+# The games' names (Touchscreen::Initialize, GetSpriteForString) -> the button that replaces each.
+# Cross is the games' A, Circle B, Square X, Triangle Y, OPTIONS Start, the touch pad Back. Of the
+# sheet's two colourings of the face buttons, the PlayStation ones: a blue Cross, a pink Square, a
+# green Triangle.
+GLYPHS = {
+    "AButton": "cross_blue", "BButton": "circle", "XButton": "square_pink", "YButton": "triangle_green",
+    "AButtonLarge": "cross_blue", "BButtonLarge": "circle", "XButtonLarge": "square_pink",
+    "YButtonLarge": "triangle_green",
+    "L1": "l1", "L2": "l2", "R1": "r1", "R2": "r2", "LeftStick": "l3", "RightStick": "r3",
+    "DUp": "dpad_1", "DDown": "dpad_2", "DLeft": "dpad_3", "DRight": "dpad_4",
+    "Start": "options", "Back": "touchpad",
+}
+
+
+def cut(sheet, bg, row, col):
+    (x0, x1), (y0, y1) = COLS[col], ROWS[row]
+    pad = 12
+    x0, y0 = max(0, x0 - pad), max(0, y0 - pad)
+    x1, y1 = min(sheet.shape[1], x1 + pad), min(sheet.shape[0], y1 + pad)
+    px = sheet[y0:y1, x0:x1].astype(int)
+    r, g, b = px[..., 0], px[..., 1], px[..., 2]
+    # The background and the button's shadow on it: green-dominant pixels joined to the cell's edge
+    greenish = (g - np.maximum(r, b) > 10) | (np.abs(px - bg).sum(2) < 40)
+    outside = np.zeros_like(greenish)
+    outside[0, :], outside[-1, :], outside[:, 0], outside[:, -1] = greenish[0, :], greenish[-1, :], \
+        greenish[:, 0], greenish[:, -1]
+    while True:
+        grown = outside.copy()
+        grown[1:, :] |= outside[:-1, :]
+        grown[:-1, :] |= outside[1:, :]
+        grown[:, 1:] |= outside[:, :-1]
+        grown[:, :-1] |= outside[:, 1:]
+        grown &= greenish
+        if (grown == outside).all():
+            break
+        outside = grown
+    alpha = Image.fromarray(np.where(outside, 0, 255).astype(np.uint8))
+    alpha = alpha.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(1.0))  # a clean edge
+    img = Image.fromarray(px.astype(np.uint8), "RGB").convert("RGBA")
+    img.putalpha(alpha)
+    img = img.crop(img.getbbox())
+    side = max(img.size)
+    square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    square.paste(img, ((side - img.width) // 2, (side - img.height) // 2))
+    return square.resize((S, S), Image.LANCZOS)
 
 
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     preview = sys.argv[1] if len(sys.argv) > 1 else None
-    out = ["// Generated by tools/make-glyphs.py: the DualSense glyphs (PNG). Do not edit.", ""]
+    sheet = np.asarray(Image.open(os.path.join(root, SHEET)).convert("RGB"))
+    bg = sheet[5, 5].astype(int)
+    made = {}
+    out = ["// Generated by tools/make-glyphs.py from tools/glyphs/dualsense-buttons.png. Do not edit.", ""]
     names = []
-    for i, (name, make) in enumerate(GLYPHS.items()):
-        img = make()
+    for i, (name, button) in enumerate(GLYPHS.items()):
+        if button not in made:
+            made[button] = cut(sheet, bg, *CELL[button])
+        img = made[button]
         buf = io.BytesIO()
         img.save(buf, "PNG", optimize=True)
         data = buf.getvalue()

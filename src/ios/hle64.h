@@ -63,6 +63,9 @@ void set_errno_from_host();
 
 // Guest path -> host path (the app bundle, Documents, Library, tmp).
 std::string host_path(const char* guest);
+// A file of the title's own, read-only, served from memory at a path inside the app bundle
+// (relative to it, e.g. "Textures_Shared/touch_fe/x.png"): fopen finds it before the bundle's files.
+void add_own_file(const std::string& bundle_relative, const void* data, size_t size);
 
 inline float as_float(u32 v) { float f; std::memcpy(&f, &v, 4); return f; }
 

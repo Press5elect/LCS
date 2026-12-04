@@ -27,8 +27,10 @@ What the loader does differently from the phone:
 - **Quit** in the game's menu closes the title.
 - **Controls** go through the game's own gamepad support (the numbering its Java side used).
 - **DualSense button icons.** The game's controller icons (an Android pad's A/B/X/Y, Back and
-  Start) are replaced by the title's own Cross, Circle, Square, Triangle, OPTIONS and touch pad
-  glyphs (drawn by `tools/make-glyphs.py`; nothing of the game's), wherever the game shows them.
+  Start) are replaced by Press5elect's DualSense button artwork (`tools/glyphs/dualsense-buttons.png`,
+  cut out by `tools/make-glyphs.py`; nothing of the game's): Cross, Circle, Square, Triangle,
+  OPTIONS, the touch pad, L1/L2/R1/R2, the sticks and the D-pad, wherever the game shows them. The
+  iOS title shows the same icons.
 - **ETC1 textures** are decoded to RGB8 when they are loaded, exactly; checked against Mesa's
   decoder by `tests/etc1_check.cpp`.
 - **Videos** are not played yet: the game is told the intro has ended.

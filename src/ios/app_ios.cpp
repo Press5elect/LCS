@@ -14,6 +14,7 @@
 #include "ios/objc.h"
 #include "ios/uikit.h"
 
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -96,6 +97,39 @@ unsigned game_slide() {
     return 0;
 }
 
+// ---- DualSense glyphs ------------------------------------------------------------------------------
+// The game's controller icons are an MFi pad's (A/B/X/Y, Menu...): textures named
+// hud_tut_controller_<button>, all made from the same name strings in the executable. A texture
+// its packed data lacks, the game looks for as Textures_Shared/<folder>/<name>.png in the bundle.
+// So each name is changed, in the loaded executable, to lcs_dualsense_<button> (shorter: the
+// string stays in place), and the title serves that PNG from memory: Press5elect's DualSense
+// glyphs (tools/make-glyphs.py), the same as the Android title's. Nothing is written to storage.
+#include "game/glyphs.inc"
+
+void use_dualsense_glyphs(const macho::Image& game) {
+    static const char kIcon[] = "hud_tut_controller_";
+    static const char kGlyph[] = "lcs_dualsense_";
+    u8* lo = static_cast<u8*>(mem::g2h(game.low));
+    const size_t len = size_t(game.high - game.low);
+    int renamed = 0;
+    for (const auto& g : kGlyphs) {
+        std::string from = std::string(1, '\0') + kIcon + g.name + std::string(1, '\0');
+        std::string to = std::string(kGlyph) + g.name;
+        for (size_t at = 0; at + from.size() <= len; ++at) {
+            if (lo[at] != 0 || lo[at + 1] != 'h' || std::memcmp(lo + at, from.data(), from.size()) != 0) continue;
+            std::memset(lo + at + 1, 0, from.size() - 2);
+            std::memcpy(lo + at + 1, to.data(), to.size());
+            ++renamed;
+        }
+        for (const char* folder : {"touch_fe", "hud", "menu", "fonts"})
+            hle::add_own_file(std::string("Textures_Shared/") + folder + "/" + to + ".png", g.png, g.size);
+    }
+    if (renamed)
+        LOGI("app: DualSense glyphs for %d controller icons", renamed);
+    else
+        LOGW("app: the game's controller icon names were not found: its own icons stay");
+}
+
 bool boot(const Config& cfg) {
     if (!mem::init()) return false;
     cpu64::set_unsafe_fp(cfg.unsafe_fp);
@@ -170,6 +204,7 @@ bool boot(const Config& cfg) {
             objc::send(self, "StartGameBeforeLoad");
         });
     }
+    use_dualsense_glyphs(game);
     LOGI("app: the game's operator new at 0x%llx, delete at 0x%llx", (unsigned long long)ex("__Znwm"),
          (unsigned long long)ex("__ZdlPv"));
 
