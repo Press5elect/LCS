@@ -13,6 +13,7 @@
 #include "core/stream_stats.h"
 
 #include <chrono>
+#include <functional>
 #include <cstdio>
 #include <string>
 #include <thread>
@@ -86,6 +87,9 @@ private:
 class SlowFrames {
 public:
     using clock = std::chrono::steady_clock;
+    // Called at each frame's end on the game's thread: more for a logged slow frame's line (its
+    // argument set), and the frame's own counts started again
+    std::function<std::string(bool)> detail;
     void begin() {
         t0_ = clock::now();
         tex0_ = stream_stats::textures().total_ns.load();
@@ -101,12 +105,14 @@ public:
         if (game > game_max_) game_max_ = game;
         if (present > present_max_) present_max_ = present;
         ++n_;
-        if (game + present > 2 * period_ms && logged_ < 10) {
+        const bool log = game + present > 2 * period_ms && logged_ < 10;
+        const std::string more = detail ? detail(log) : std::string();
+        if (log) {
             ++logged_;
             const double tex = (stream_stats::textures().total_ns.load() - tex0_) / 1e6;
             const double rd = (stream_stats::reads().total_ns.load() - rd0_) / 1e6;
-            LOGI("slow frame %d: %.1f ms (game %.1f, present %.1f); in it: textures decoded %.1f ms, file reads %.1f ms",
-                 frame, game + present, game, present, tex, rd);
+            LOGI("slow frame %d: %.1f ms (game %.1f, present %.1f); in it: textures decoded %.1f ms, file reads %.1f ms%s%s",
+                 frame, game + present, game, present, tex, rd, more.empty() ? "" : ", ", more.c_str());
         }
     }
     // "X / Y ms (average / max), present X / Y ms", then starts a new interval

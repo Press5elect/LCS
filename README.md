@@ -75,7 +75,11 @@ was made for, so its cutscenes, animation and sound stay in step (`fps=0`: unpac
 display allows); `anisotropy=N` (default 16) sets the anisotropic filtering of the game's
 mipmapped textures (`anisotropy=1`: off). The boot log reports the frame times every 600 frames
 (minimum, average, maximum, and how many frames ran late), and names each frame that took more than
-two frames' time with the texture decoding and file reading done in it.
+two frames' time with the texture decoding and file reading done in it (in the iOS build also the
+time the game spent in its calls to the system and OpenGL, and the longest of those calls; a call
+that runs game code in turn, such as a sort with the game's comparison, counts that code too). At
+start it says how Zink builds its pipelines on the console (optimal keys, pipeline libraries,
+shader objects, the disk cache).
 
 The game now runs at its highest detail: the title tells it the console's CPU clock, so it picks
 the High preset (full draw distance and level of detail, more peds and cars), and its 3D scene is

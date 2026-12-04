@@ -86,6 +86,9 @@ public:
     std::atomic<u64> hle_cycles{0};  // TSC cycles spent in imports (the profile)
     std::unique_ptr<std::atomic<u64>[]> import_cycles;  // the same, per import (svc number)
     u64 reported_cycles = 0;         // hle_cycles at the last profile report
+    // This frame's imports (every import is timed; take_frame_imports reads and clears them)
+    u64 frame_cycles = 0, frame_longest = 0;
+    u32 frame_longest_svc = 0;
 
     void dump(const char* why);
     void trap_return();
@@ -116,6 +119,12 @@ void report_threads();
 // game's code and the imports, and the `top` costliest imports.
 void set_profiling(bool on);
 void report_profile(int frames, int top = 8);
+// The import the calling thread is in (0: none); safe in a signal handler on that thread
+u32 import_in_progress();
+std::string import_name(u32 svc);
+// The calling thread's imports since the last call: "imports X ms (longest NAME Y ms)" when
+// describe is set; the counts start again either way
+std::string take_frame_imports(bool describe);
 }  // namespace cpu64
 
 // A guest pointer from a 64-bit register value (0 stays 0). Values at or above 4 GiB are not

@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Press5elect <press5elect@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 16:00:00 +0000
+Subject: [PATCH] zink, ps5gl: how pipelines are built, in a log line
+
+zink_describe_pipelines tells whether a screen uses optimal keys, graphics
+pipeline libraries (with fast linking), shader objects and full dynamic
+state 3, and whether its disk cache is open: what decides whether a draw
+with new state waits for a whole pipeline to compile. ps5gl_pipeline_mode
+returns it for the program's boot log.
+---
+--- a/src/gallium/drivers/zink/zink_public.h
++++ b/src/gallium/drivers/zink/zink_public.h
+@@ -38,6 +38,12 @@
+ struct pipe_screen *
+ zink_create_screen(struct sw_winsys *winsys, const struct pipe_screen_config *config);
+ 
++/* How a Zink screen builds its pipelines, in a line for a log: optimal keys, graphics pipeline
++ * libraries (a draw with new state links precompiled parts and the optimized pipeline is built
++ * in the background), shader objects, and whether the disk cache is open. */
++const char *
++zink_describe_pipelines(struct pipe_screen *screen);
++
+ struct pipe_screen *
+ zink_drm_create_screen(int fd, const struct pipe_screen_config *config, struct renderonly *ro);
+ struct pipe_screen *
+--- a/src/gallium/drivers/zink/zink_screen.c
++++ b/src/gallium/drivers/zink/zink_screen.c
+@@ -3296,6 +3296,23 @@
+       screen->have_full_ds3 = true;
+ }
+ 
++const char *
++zink_describe_pipelines(struct pipe_screen *pscreen)
++{
++   static char line[256];
++   struct zink_screen *screen = zink_screen(pscreen);
++   snprintf(line, sizeof(line),
++            "optimal keys %s, pipeline libraries %s (fast linking %s), shader objects %s, "
++            "full dynamic state 3 %s, disk cache %s",
++            screen->optimal_keys ? "on" : "off",
++            screen->info.have_EXT_graphics_pipeline_library ? "on" : "off",
++            screen->info.gpl_props.graphicsPipelineLibraryFastLinking ? "yes" : "no",
++            screen->info.have_EXT_shader_object ? "on" : "off",
++            screen->have_full_ds3 ? "yes" : "no",
++            screen->disk_cache ? "open" : "closed");
++   return line;
++}
++
+ static struct disk_cache *
+ zink_get_disk_shader_cache(struct pipe_screen *_screen)
+ {
+--- a/src/gallium/frontends/ps5gl/ps5gl.c
++++ b/src/gallium/frontends/ps5gl/ps5gl.c
+@@ -370,6 +370,12 @@
+    return ok;
+ }
+ 
++const char *
++ps5gl_pipeline_mode(void)
++{
++   return g.base.screen ? zink_describe_pipelines(g.base.screen) : "no screen";
++}
++
+ bool
+ ps5gl_enable_glthread(struct ps5gl_context *c)
+ {
+--- a/src/gallium/frontends/ps5gl/ps5gl.h
++++ b/src/gallium/frontends/ps5gl/ps5gl.h
+@@ -56,6 +56,9 @@
+  * the calling thread. Returns whether it is on. */
+ bool ps5gl_enable_glthread(struct ps5gl_context *ctx);
+ 
++/* How Zink builds pipelines on this device, in a line for a log (after ps5gl_init) */
++const char *ps5gl_pipeline_mode(void);
++
+ /* Where the last ps5gl_swap_buffers on this surface spent its time, in nanoseconds: finishing
+  * glthread's queue and flushing the frame, waiting for the GPU to finish the frame before it
+  * (at most one frame is queued), and presenting (which waits for a swapchain image). */
+-- 
+2.43.0

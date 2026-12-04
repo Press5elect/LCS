@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -476,14 +477,17 @@ void dispatch(u32 index, Cpu64& cpu) {
              (unsigned long long)cpu.x(1), (unsigned long long)cpu.x(2), (unsigned long long)cpu.x(3),
              (unsigned long long)cpu.lr());
         cpu.in_hle.store(true, std::memory_order_relaxed);
+        const u64 t0 = __rdtsc();
+        e->fn(cpu);
+        const u64 dt = __rdtsc() - t0;
+        cpu.frame_cycles += dt;
+        if (dt > cpu.frame_longest) {
+            cpu.frame_longest = dt;
+            cpu.frame_longest_svc = index;
+        }
         if (g_profiling) {
-            const u64 t0 = __rdtsc();
-            e->fn(cpu);
-            const u64 dt = __rdtsc() - t0;
             cpu.hle_cycles.fetch_add(dt, std::memory_order_relaxed);
             cpu.import_cycles[index].fetch_add(dt, std::memory_order_relaxed);
-        } else {
-            e->fn(cpu);
         }
         cpu.in_hle.store(false, std::memory_order_relaxed);
         return;
@@ -545,6 +549,37 @@ void report_threads() {
 }
 
 void set_profiling(bool on) { g_profiling = on; }
+
+u32 import_in_progress() {
+    const Cpu64* c = t_cpu;
+    return c && c->in_hle.load(std::memory_order_relaxed) ? c->last_svc.load(std::memory_order_relaxed) : 0;
+}
+
+std::string take_frame_imports(bool describe) {
+    // TSC cycles per millisecond, over the time since the first call
+    using clock = std::chrono::steady_clock;
+    static const clock::time_point s_t0 = clock::now();
+    static const u64 s_tsc0 = __rdtsc();
+    Cpu64& c = Cpu64::current();
+    std::string out;
+    const double ms = std::chrono::duration<double, std::milli>(clock::now() - s_t0).count();
+    if (describe && ms > 100) {
+        const double per_ms = double(__rdtsc() - s_tsc0) / ms;
+        char b[200];
+        std::snprintf(b, sizeof b, "imports %.1f ms (longest %s %.1f ms)", c.frame_cycles / per_ms,
+                      c.frame_longest_svc ? import_name(c.frame_longest_svc).c_str() : "-", c.frame_longest / per_ms);
+        out = b;
+    }
+    c.frame_cycles = c.frame_longest = 0;
+    c.frame_longest_svc = 0;
+    return out;
+}
+
+std::string import_name(u32 svc) {
+    std::lock_guard lk(g_table_lock);
+    Entry* e = svc < kThunks ? g_entry_at[svc].load(std::memory_order_acquire) : nullptr;
+    return e ? e->name : "?";
+}
 
 void report_profile(int frames, int top) {
     // TSC cycles per millisecond, from the time since the last report

@@ -56,6 +56,7 @@ bool init(int w, int h) {
     g_read_pixels = reinterpret_cast<PFNGLREADPIXELSPROC>(ps5gl_get_proc_address("glReadPixels"));
     g_bind_framebuffer = reinterpret_cast<PFNGLBINDFRAMEBUFFERPROC>(ps5gl_get_proc_address("glBindFramebuffer"));
     LOGI("gfx: ps5gl (OpenGL ES on Zink on Vulkan), %dx%d", g_w, g_h);
+    LOGI("gfx: Zink pipelines: %s", ps5gl_pipeline_mode());
     return true;
 }
 

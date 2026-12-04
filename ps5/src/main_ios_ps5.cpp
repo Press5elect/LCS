@@ -290,6 +290,7 @@ int main() {
     }
     FramePacer pacer;
     SlowFrames slow;
+    slow.detail = [](bool describe) { return ios::cpu64::take_frame_imports(describe); };
     auto t0 = std::chrono::steady_clock::now();
     auto last_flush = t0;
     for (int f = 1;; ++f) {

@@ -29,6 +29,7 @@
 #include <map>
 #include <set>
 #include <dlfcn.h>
+#include <execinfo.h>
 #include <string>
 #include <thread>
 #include <vector>
@@ -46,20 +47,33 @@ namespace sampler {
 constexpr size_t kMax = 1 << 22;
 std::vector<unsigned long> g_rips(kMax);
 std::vector<int> g_frames(kMax);
+std::vector<unsigned> g_svcs(kMax);
 std::vector<std::pair<int, float>> g_frame_ms;  // each sampled frame's game time
 std::atomic<size_t> g_n{0};
 std::atomic<bool> g_on{false};
 std::atomic<int> g_frame{0};
 timer_t g_timer;
+// LCS_SAMPLE_WALL=1: wall-clock samples with the host call stack, to see where the thread waits
+bool g_wall = false;
+constexpr int kDepth = 14;
+std::vector<void*> g_stacks;
 void on_prof(int, siginfo_t*, void* uc) {
     if (!g_on.load(std::memory_order_relaxed)) return;
     size_t i = g_n.fetch_add(1, std::memory_order_relaxed);
     if (i < kMax) {
         g_rips[i] = static_cast<unsigned long>(static_cast<ucontext_t*>(uc)->uc_mcontext.gregs[REG_RIP]);
         g_frames[i] = g_frame.load(std::memory_order_relaxed);
+        g_svcs[i] = lcs::ios::cpu64::import_in_progress();
+        if (g_wall && i < g_stacks.size() / kDepth) backtrace(&g_stacks[i * kDepth], kDepth);
     }
 }
 void start_on_this_thread() {
+    if (const char* w = std::getenv("LCS_SAMPLE_WALL"); w && *w == '1') {
+        g_wall = true;
+        g_stacks.assign((size_t(1) << 18) * kDepth, nullptr);
+        void* warm[4];
+        backtrace(warm, 4);  // loads the unwinder before the first signal
+    }
     struct sigaction sa {};
     sa.sa_sigaction = on_prof;
     sa.sa_flags = SA_SIGINFO | SA_RESTART;
@@ -68,7 +82,7 @@ void start_on_this_thread() {
     ev.sigev_notify = SIGEV_THREAD_ID;
     ev.sigev_signo = SIGPROF;
     ev._sigev_un._tid = int(syscall(SYS_gettid));
-    timer_create(CLOCK_THREAD_CPUTIME_ID, &ev, &g_timer);
+    timer_create(g_wall ? CLOCK_MONOTONIC : CLOCK_THREAD_CPUTIME_ID, &ev, &g_timer);
     itimerspec its{};
     its.it_interval.tv_nsec = its.it_value.tv_nsec = 1000000;
     timer_settime(g_timer, 0, &its, nullptr);
@@ -82,7 +96,16 @@ void write(const std::string& file) {
     dladdr(reinterpret_cast<void*>(&write), &info);
     std::fprintf(f, "base %lx\n", reinterpret_cast<unsigned long>(info.dli_fbase));
     const size_t n = std::min(g_n.load(), kMax);
-    for (size_t i = 0; i < n; ++i) std::fprintf(f, "S %d %lx\n", g_frames[i], g_rips[i]);
+    for (size_t i = 0; i < n; ++i) {
+        std::fprintf(f, "S %d %lx%s%s\n", g_frames[i], g_rips[i], g_svcs[i] ? " " : "",
+                     g_svcs[i] ? lcs::ios::cpu64::import_name(g_svcs[i]).c_str() : "");
+        if (g_wall && i < g_stacks.size() / kDepth) {
+            std::fprintf(f, "B");
+            for (int d = 0; d < kDepth && g_stacks[i * kDepth + d]; ++d)
+                std::fprintf(f, " %lx", reinterpret_cast<unsigned long>(g_stacks[i * kDepth + d]));
+            std::fprintf(f, "\n");
+        }
+    }
     for (const auto& [fr, ms] : g_frame_ms) std::fprintf(f, "F %d %.2f\n", fr, ms);
     std::fclose(f);
 }
@@ -212,7 +235,7 @@ int main(int argc, char** argv) {
         if (!sample_file.empty()) {
             sampler::g_on = f >= sample_first && f <= sample_last;
             sampler::g_frame = f;
-            if (f == sample_last + 1) sampler::write(sample_file);
+            if (f == sample_last + 1 || f == frames) sampler::write(sample_file);
         }
         if (pace_fps > 0) {  // real time: the game's timers and timed screens run as on a device
             next_frame += std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(1.0 / pace_fps));
