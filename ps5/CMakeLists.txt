@@ -66,6 +66,8 @@ add_executable(eboot
   ${ROOT}/src/hle/gles.cpp
   ${ROOT}/src/hle/gl_msaa.cpp
   ${ROOT}/src/gfx/smaa.cpp
+  ${ROOT}/src/gfx/options_draw.cpp
+  ${ROOT}/src/core/options.cpp
   ${ROOT}/src/hle/gl_fbstatus.cpp
   ${ROOT}/src/hle/openal.cpp
   ${ROOT}/src/game/app.cpp
@@ -102,6 +104,8 @@ add_executable(eboot_ios
   ${ROOT}/src/ios/pvrtc.cpp
   ${ROOT}/src/hle/gl_msaa.cpp
   ${ROOT}/src/gfx/smaa.cpp
+  ${ROOT}/src/gfx/options_draw.cpp
+  ${ROOT}/src/core/options.cpp
   ${ROOT}/src/hle/gl_fbstatus.cpp
   ${ROOT}/src/ios/openal64.cpp
   ${ROOT}/src/ios/gamecontroller.cpp

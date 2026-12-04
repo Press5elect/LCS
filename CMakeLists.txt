@@ -64,6 +64,8 @@ set(LCS_HLE_SOURCES
   src/hle/gles.cpp
   src/hle/gl_msaa.cpp
   src/gfx/smaa.cpp
+  src/gfx/options_draw.cpp
+  src/core/options.cpp
   src/hle/gl_fbstatus.cpp
   src/hle/openal.cpp
   src/game/app.cpp
@@ -110,6 +112,8 @@ set(LCS_IOS_SOURCES
   src/ios/pvrtc.cpp
   src/hle/gl_msaa.cpp
   src/gfx/smaa.cpp
+  src/gfx/options_draw.cpp
+  src/core/options.cpp
   src/hle/gl_fbstatus.cpp
   src/ios/openal64.cpp
   src/ios/gamecontroller.cpp

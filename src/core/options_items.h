@@ -1,0 +1,72 @@
+// PS5_GTALCS - the rows of the options panel (core/options.h), the same in both titles: what each
+// setting of settings.txt offers, its default, and how a live one is applied.
+// Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
+#pragma once
+
+#include "core/options.h"
+
+#include <cstdlib>
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace lcs::options {
+
+struct Live {
+    std::function<void(bool)> smaa;
+    std::function<void(float)> draw_distance;  // empty: the row is left out (the iOS game has no setting)
+    std::function<void(int)> anisotropy;
+    std::function<void(int)> fps;
+    int default_fps = 60;  // the iOS title: -1, the rate the game asks for
+};
+
+// settings: settings.txt as read at start
+inline std::vector<Item> standard_items(const std::map<std::string, std::string>& settings, const Live& live) {
+    auto get = [&](const char* key, const char* def) {
+        auto it = settings.find(key);
+        return it == settings.end() ? std::string(def) : it->second;
+    };
+    // A number in the file matches a choice by value ("1.0" is the choice "1")
+    auto match = [](Item& it) {
+        char* end = nullptr;
+        const double v = std::strtod(it.value.c_str(), &end);
+        if (end == it.value.c_str()) return;
+        for (const auto& c : it.choices)
+            if (std::strtod(c.value.c_str(), nullptr) == v) it.value = c.value;
+    };
+    std::vector<Item> items;
+    auto add = [&](Item it) {
+        match(it);
+        items.push_back(std::move(it));
+    };
+    const std::vector<Choice> on_off = {{"0", "Off"}, {"1", "On"}};
+
+    add({"smaa", "SMAA anti-aliasing", "Smooths jagged edges on the whole picture (preset High).", on_off,
+         get("smaa", "0"), true, [f = live.smaa](const std::string& v) { if (f) f(v != "0"); }});
+    add({"msaa", "MSAA anti-aliasing", "Multisampling on the 3D scene.",
+         {{"0", "Off"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}}, get("msaa", "0"), false, {}});
+    add({"render_scale", "3D resolution", "The 3D scene's resolution as a share of the display's (above 100%: supersampled).",
+         {{"0.5", "50%"}, {"0.75", "75%"}, {"1", "100%"}, {"1.5", "150%"}, {"2", "200%"}}, get("render_scale", "1"), false, {}});
+    if (live.draw_distance)
+        add({"draw_distance", "Draw distance", "How far the game draws (Game: its own, from the detail level).",
+             {{"0", "Game"}, {"1", "100%"}, {"1.25", "125%"}, {"1.5", "150%"}, {"2", "200%"}}, get("draw_distance", "0"), true,
+             [f = live.draw_distance](const std::string& v) { f(std::strtof(v.c_str(), nullptr)); }});
+    add({"anisotropy", "Texture filtering", "Anisotropic filtering, for textures loaded from now on.",
+         {{"1", "Off"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}, {"16", "16x"}}, get("anisotropy", "16"), true,
+         [f = live.anisotropy](const std::string& v) { if (f) f(std::atoi(v.c_str())); }});
+    std::vector<Choice> rates = {{"30", "30"}, {"60", "60"}, {"0", "Unlimited"}};
+    if (live.default_fps < 0) rates.insert(rates.begin(), {"-1", "Game"});
+    add({"fps", "Frame rate", "Frames a second the game runs at (60: what it was made for).", rates,
+         get("fps", std::to_string(live.default_fps).c_str()), true,
+         [f = live.fps](const std::string& v) { if (f) f(std::atoi(v.c_str())); }});
+    add({"cheats", "Cheats in the pause menu", "A Cheats entry after Resume, leading to the game's own cheats page.",
+         on_off, get("cheats", "1"), false, {}});
+    add({"glthread", "GL on its own thread", "Mesa's glthread: the game's GL calls run beside the game.", on_off,
+         get("glthread", "1"), false, {}});
+    add({"profile", "Performance log", "Every 600 frames, where each thread's time goes, in the boot log.", on_off,
+         get("profile", "0"), false, {}});
+    return items;
+}
+
+}  // namespace lcs::options

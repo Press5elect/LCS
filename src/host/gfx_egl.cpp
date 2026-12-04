@@ -3,6 +3,7 @@
 #include "core/gfx.h"
 
 #include "core/log.h"
+#include "gfx/options_draw.h"
 #include "gfx/smaa.h"
 
 #include <EGL/egl.h>
@@ -81,6 +82,7 @@ void* get_proc(const char* name) { return reinterpret_cast<void*>(eglGetProcAddr
 
 void present() {
     smaa::apply(g_w, g_h, get_proc);
+    options_draw::draw(g_w, g_h, get_proc);  // over the smoothed frame: its text stays sharp
     eglSwapBuffers(g_dpy, g_surface);
 }
 

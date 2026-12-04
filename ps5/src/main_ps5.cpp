@@ -26,6 +26,8 @@
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/cpu.h"
 #include "core/gfx.h"
+#include "core/options.h"
+#include "core/options_items.h"
 #include "gfx/smaa.h"
 #include "hle/gl_msaa.h"
 #include "core/log.h"
@@ -112,6 +114,30 @@ app::Pad to_game(const pad& p) {
     g.axes[app::kLT] = p.l2;
     g.axes[app::kRT] = p.r2;
     return g;
+}
+
+// The pad through the options panel (core/options.h): Options + the touch pad open it, and while it
+// is open the game gets an idle pad
+app::Pad through_options(const pad& p) {
+    options::Buttons b;
+    b.options = p.held & PAD_OPTIONS;
+    b.touchpad = p.held & PAD_TOUCH_PAD;
+    b.up = p.held & PAD_UP;
+    b.down = p.held & PAD_DOWN;
+    b.left = p.held & PAD_LEFT;
+    b.right = p.held & PAD_RIGHT;
+    b.cross = p.held & PAD_CROSS;
+    b.circle = p.held & PAD_CIRCLE;
+    switch (options::update(b)) {
+    case options::Pass::All: return to_game(p);
+    case options::Pass::OptionsOnly: {
+        app::Pad g;
+        g.buttons = 1u << app::kStart;
+        return g;
+    }
+    case options::Pass::None: break;
+    }
+    return app::Pad{};
 }
 
 // settings.txt: key=value lines; # starts a comment.
@@ -225,12 +251,22 @@ int main() {
     }).detach();
 
     if (profile) cpu::set_profiling(true);
+    static std::atomic<int> s_fps{fps};
+    {
+        options::Live live;
+        live.smaa = [](bool on) { gfx::smaa::set_enabled(on); };
+        live.draw_distance = [](float d) { app::set_draw_distance(d); };
+        live.anisotropy = [](int a) { gl::set_anisotropy(a); };
+        live.fps = [](int n) { s_fps.store(n); };
+        live.default_fps = 60;
+        options::init(data + "/settings.txt", options::standard_items(settings, live));
+    }
     FramePacer pacer;
-    pacer.set_fps(fps);
     SlowFrames slow;
     auto t0 = std::chrono::steady_clock::now();
     auto last = t0, last_flush = t0;
     for (int f = 1;; ++f) {
+        pacer.set_fps(s_fps.load());
         pacer.wait();
         slow.begin();
         auto now = std::chrono::steady_clock::now();
@@ -239,7 +275,7 @@ int main() {
         pad p{};
         pad_poll(&p);
         s_frame.store(f);
-        app::set_pad(to_game(p));
+        app::set_pad(through_options(p));
         app::frame(ms > 100.f ? 100.f : ms);
         slow.game_done();
         gfx::present();

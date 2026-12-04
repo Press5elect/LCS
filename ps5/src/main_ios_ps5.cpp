@@ -26,6 +26,8 @@
 //   profile=1            every 600 frames, where each thread's frame time goes (the game's code, each import)
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/gfx.h"
+#include "core/options.h"
+#include "core/options_items.h"
 #include "gfx/smaa.h"
 #include "hle/gl_msaa.h"
 #include "core/log.h"
@@ -120,6 +122,28 @@ ios::gamecontroller::Pad to_game(const pad& p) {
     g.ly = -p.left_y;  // the console's y is down-positive, Apple's up-positive
     g.rx = p.right_x;
     g.ry = -p.right_y;
+    return g;
+}
+
+// The pad through the options panel (core/options.h): Options + the touch pad open it, and while it
+// is open the game gets an idle pad
+ios::gamecontroller::Pad through_options(const pad& p) {
+    options::Buttons b;
+    b.options = p.held & PAD_OPTIONS;
+    b.touchpad = p.held & PAD_TOUCH_PAD;
+    b.up = p.held & PAD_UP;
+    b.down = p.held & PAD_DOWN;
+    b.left = p.held & PAD_LEFT;
+    b.right = p.held & PAD_RIGHT;
+    b.cross = p.held & PAD_CROSS;
+    b.circle = p.held & PAD_CIRCLE;
+    ios::gamecontroller::Pad g;
+    g.connected = true;
+    switch (options::update(b)) {
+    case options::Pass::All: return to_game(p);
+    case options::Pass::OptionsOnly: g.menu = true; return g;
+    case options::Pass::None: break;
+    }
     return g;
 }
 
@@ -255,18 +279,28 @@ int main() {
     }).detach();
 
     if (profile) ios::cpu64::set_profiling(true);
+    static std::atomic<int> s_fps{fps};
+    {
+        options::Live live;
+        live.smaa = [](bool on) { gfx::smaa::set_enabled(on); };
+        live.anisotropy = [](int a) { ios::gl::set_anisotropy(a); };
+        live.fps = [](int n) { s_fps.store(n); };
+        live.default_fps = -1;
+        options::init(data + "/settings.txt", options::standard_items(settings, live));
+    }
     FramePacer pacer;
     SlowFrames slow;
     auto t0 = std::chrono::steady_clock::now();
     auto last_flush = t0;
     for (int f = 1;; ++f) {
-        pacer.set_fps(fps < 0 ? ios::app::preferred_fps() : fps);
+        const int want = s_fps.load();
+        pacer.set_fps(want < 0 ? ios::app::preferred_fps() : want);
         pacer.wait();
         slow.begin();
         pad p{};
         pad_poll(&p);
         s_frame.store(f);
-        ios::gamecontroller::set_pad(to_game(p));
+        ios::gamecontroller::set_pad(through_options(p));
         ios::app::frame();
         slow.game_done();
         gfx::present();

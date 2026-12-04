@@ -1,0 +1,186 @@
+// PS5_GTALCS - the title's own options panel (see options.h).
+// Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
+#include "core/options.h"
+
+#include "core/log.h"
+
+#include <cstdio>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+
+namespace lcs::options {
+
+namespace {
+
+struct State {
+    std::string path;
+    std::vector<Item> items;
+    std::vector<std::string> at_start;  // each item's value when the title started
+    std::vector<int> index;             // each item's chosen choice
+    bool open = false, dirty = false, wait_release = false;
+    int selected = 0;
+    Buttons last;
+};
+State g;
+std::mutex g_lock;
+
+int find_choice(const Item& it, const std::string& v) {
+    for (size_t i = 0; i < it.choices.size(); ++i)
+        if (it.choices[i].value == v) return int(i);
+    return -1;
+}
+
+std::string trim(std::string v) {
+    v.erase(0, v.find_first_not_of(" \t\r"));
+    v.erase(v.find_last_not_of(" \t\r") + 1);
+    return v;
+}
+
+// settings.txt with the changed keys: their lines rewritten (comments after them kept), the others
+// as they were, missing keys added at the end
+void save() {
+    std::vector<std::string> lines;
+    {
+        std::ifstream in(g.path);
+        for (std::string line; std::getline(in, line);) lines.push_back(line);
+    }
+    std::vector<bool> written(g.items.size(), false);
+    for (auto& line : lines) {
+        const auto hash = line.find('#');
+        const std::string body = line.substr(0, hash);
+        const auto eq = body.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key = trim(body.substr(0, eq));
+        for (size_t i = 0; i < g.items.size(); ++i) {
+            if (g.items[i].key != key || g.index[i] < 0) continue;
+            const std::string comment = hash == std::string::npos ? "" : "  " + line.substr(hash);
+            line = key + "=" + g.items[i].choices[size_t(g.index[i])].value + comment;
+            written[i] = true;
+        }
+    }
+    for (size_t i = 0; i < g.items.size(); ++i) {
+        if (written[i] || g.index[i] < 0) continue;
+        if (g.items[i].choices[size_t(g.index[i])].value == g.at_start[i]) continue;  // unchanged: left out
+        lines.push_back(g.items[i].key + "=" + g.items[i].choices[size_t(g.index[i])].value);
+    }
+    const std::string tmp = g.path + ".new";
+    {
+        std::ofstream out(tmp, std::ios::trunc);
+        for (const auto& l : lines) out << l << '\n';
+        if (!out) {
+            LOGW("options: %s could not be written", tmp.c_str());
+            return;
+        }
+    }
+    if (std::rename(tmp.c_str(), g.path.c_str()) != 0) {
+        LOGW("options: %s could not be replaced", g.path.c_str());
+        return;
+    }
+    LOGI("options: settings saved to %s", g.path.c_str());
+}
+
+void change(int dir) {
+    Item& it = g.items[size_t(g.selected)];
+    if (it.choices.empty()) return;
+    int& i = g.index[size_t(g.selected)];
+    if (i < 0) i = 0;
+    const int n = int(it.choices.size());
+    const int next = i + dir;
+    if (next < 0 || next >= n) return;
+    i = next;
+    it.value = it.choices[size_t(i)].value;
+    g.dirty = true;
+    LOGI("options: %s=%s%s", it.key.c_str(), it.value.c_str(), it.live ? "" : " (at the next start)");
+    if (it.live && it.apply) it.apply(it.value);
+}
+
+void close() {
+    g.open = false;
+    g.wait_release = true;
+    if (g.dirty) save();
+    g.dirty = false;
+    LOGI("options: closed");
+}
+
+}  // namespace
+
+void init(const std::string& settings_path, std::vector<Item> items) {
+    std::lock_guard lk(g_lock);
+    g.path = settings_path;
+    g.items = std::move(items);
+    g.at_start.clear();
+    g.index.clear();
+    for (auto& it : g.items) {
+        g.at_start.push_back(it.value);
+        g.index.push_back(find_choice(it, it.value));
+    }
+}
+
+Pass update(const Buttons& b) {
+    std::lock_guard lk(g_lock);
+    const Buttons was = g.last;
+    g.last = b;
+    auto pressed = [](bool now, bool before) { return now && !before; };
+    const bool combo = b.options && b.touchpad && !(was.options && was.touchpad);
+    if (!g.open) {
+        if (combo && !g.items.empty()) {
+            g.open = true;
+            LOGI("options: open");
+            return Pass::OptionsOnly;
+        }
+        if (g.wait_release) {
+            const bool any = b.options || b.touchpad || b.up || b.down || b.left || b.right || b.cross || b.circle;
+            if (any) return Pass::None;
+            g.wait_release = false;
+        }
+        return Pass::All;
+    }
+    if (combo || pressed(b.circle, was.circle)) {
+        close();
+        return Pass::None;
+    }
+    const int n = int(g.items.size());
+    if (pressed(b.up, was.up)) g.selected = (g.selected + n - 1) % n;
+    if (pressed(b.down, was.down)) g.selected = (g.selected + 1) % n;
+    if (pressed(b.left, was.left)) change(-1);
+    if (pressed(b.right, was.right)) change(+1);
+    if (pressed(b.cross, was.cross)) {  // Cross steps forward and wraps to the first choice
+        Item& it = g.items[size_t(g.selected)];
+        int& i = g.index[size_t(g.selected)];
+        if (i + 1 >= int(it.choices.size())) {
+            i = -1;
+            change(+1);
+        } else {
+            change(+1);
+        }
+    }
+    return Pass::None;
+}
+
+bool is_open() {
+    std::lock_guard lk(g_lock);
+    return g.open;
+}
+
+View view() {
+    std::lock_guard lk(g_lock);
+    View v;
+    v.selected = g.selected;
+    for (size_t i = 0; i < g.items.size(); ++i) {
+        const Item& it = g.items[i];
+        Row r;
+        r.label = it.label;
+        const int c = g.index[i];
+        r.value = c >= 0 ? it.choices[size_t(c)].text : it.value;
+        r.can_left = c > 0;
+        r.can_right = c + 1 < int(it.choices.size());
+        r.pending = !it.live && it.value != g.at_start[i];
+        v.restart = v.restart || r.pending;
+        if (int(i) == g.selected) v.help = it.help;
+        v.rows.push_back(std::move(r));
+    }
+    return v;
+}
+
+}  // namespace lcs::options

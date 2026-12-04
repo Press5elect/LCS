@@ -48,7 +48,9 @@ struct Pad {
 
 bool boot(const Config& cfg);  // on the render thread, with the GL context current
 void frame(float ms);          // one viewOnDrawFrame; ms: time since the last frame
-void set_pad(const Pad& pad);  // the pad's state for the next frame (changes are sent as events)
+void set_pad(const Pad& pad);
+// The game's draw distance from now on (0: the game's own again, from its next detail change)
+void set_draw_distance(float d);  // the pad's state for the next frame (changes are sent as events)
 void pause();
 void resume();
 

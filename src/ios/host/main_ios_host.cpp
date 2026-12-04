@@ -5,6 +5,9 @@
 //   gtalcs-ios-host --bundle <Payload/lcs.app> --data <dir> [--frames N] [--fps N] [--press BUTTON:FIRST-LAST]... [--shot-every N] [--trace]
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/gfx.h"
+#include "core/options.h"
+#include "core/options_items.h"
+#include "ios/gles64.h"
 #include "gfx/smaa.h"
 #include "hle/gl_msaa.h"
 #include "core/log.h"
@@ -23,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <set>
 #include <string>
 #include <thread>
@@ -147,6 +151,16 @@ int main(int argc, char** argv) {
     if (!gfx::init(cfg.width, cfg.height)) return 1;
     gl_msaa::request(msaa, gfx::width(), gfx::height());
     gfx::smaa::set_enabled(smaa != 0);
+    {
+        std::map<std::string, std::string> settings;  // the panel's rows from the host's flags
+        settings["smaa"] = smaa ? "1" : "0";
+        settings["msaa"] = std::to_string(msaa);
+        options::Live live;
+        live.smaa = [](bool on) { gfx::smaa::set_enabled(on); };
+        live.anisotropy = [](int a) { ios::gl::set_anisotropy(a); };
+        live.default_fps = -1;
+        options::init(data + "/settings.txt", options::standard_items(settings, live));
+    }
     if (!ipa_file.empty()) {  // the console title's first start: unpacking with the status screen
         int updates = 0;
         bool ok = ios::ipa::unpack(ipa_file, data, [&](const ios::ipa::Progress& p) {
@@ -196,6 +210,7 @@ int main(int argc, char** argv) {
         if (!presses.empty()) {
             ios::gamecontroller::Pad p;
             p.connected = true;
+            bool touch = false;  // the touch pad: only the options panel reads it
             for (const auto& pr : presses) {
                 if (f < pr.first || f > pr.last) continue;
                 const std::string& b = pr.button;
@@ -208,8 +223,23 @@ int main(int argc, char** argv) {
                 else if (b == "LEFT") p.left = true;
                 else if (b == "RIGHT") p.right = true;
                 else if (b == "MENU") p.menu = true;
+                else if (b == "TOUCH") touch = true;
                 else if (b == "LUP") p.ly = 1;
                 else if (b == "R2") p.r2 = 1;
+            }
+            options::Buttons ob;  // the pad through the options panel, as on the console
+            ob.options = p.menu;
+            ob.touchpad = touch;
+            ob.up = p.up;
+            ob.down = p.down;
+            ob.left = p.left;
+            ob.right = p.right;
+            ob.cross = p.a;
+            ob.circle = p.b;
+            switch (options::update(ob)) {
+            case options::Pass::All: break;
+            case options::Pass::OptionsOnly: p = {}; p.connected = true; p.menu = true; break;
+            case options::Pass::None: p = {}; p.connected = true; break;
             }
             ios::gamecontroller::set_pad(p);
         }

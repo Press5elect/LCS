@@ -5,6 +5,7 @@
 #include "core/gfx.h"
 
 #include "core/log.h"
+#include "gfx/options_draw.h"
 #include "gfx/smaa.h"
 
 #include <ps5gl.h>
@@ -86,6 +87,7 @@ void* get_proc(const char* name) { return ps5gl_get_proc_address(name); }
 
 void present() {
     smaa::apply(g_w, g_h, get_proc);
+    options_draw::draw(g_w, g_h, get_proc);  // over the smoothed frame: its text stays sharp
     if (!ps5gl_swap_buffers(g_surface)) LOGW("gfx: present failed");
 }
 

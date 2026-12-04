@@ -475,6 +475,8 @@ void frame(float ms) {
         }
     }
 }
+void set_draw_distance(float d) { g_force_draw_distance = d; }
+
 void set_pad(const Pad& in) {
     Pad pad = in;
     if (g_tap_flag && g_tap_state) {
