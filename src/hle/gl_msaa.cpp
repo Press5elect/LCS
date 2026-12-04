@@ -1,6 +1,7 @@
 // PS5_GTALCS - MSAA for the game's 3D scene (see gl_msaa.h).
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "hle/gl_msaa.h"
+#include "hle/gl_fbstatus.h"
 
 #include "core/log.h"
 
@@ -69,6 +70,7 @@ void make_rb_ms(GLuint rb, Renderbuffer& r) {
     api.bind_rb(GL_RENDERBUFFER, rb);
     api.rb_storage_ms(GL_RENDERBUFFER, g_samples, r.format, r.w, r.h);
     api.bind_rb(GL_RENDERBUFFER, g_rb);
+    gl_fbstatus::on_storage();
 }
 
 // The current framebuffer, made multisampled: its colour texture and its renderbuffers

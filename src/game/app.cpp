@@ -11,6 +11,7 @@
 #include "hle/gles.h"
 #include "hle/jni.h"
 
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -268,7 +269,7 @@ void use_console_detail(const Config& cfg) {
         LOGI("app: the 3D scene at %.2fx the display's resolution (the game's own cap: 1920 pixels wide)", s_scale);
     else
         LOGW("app: GetOffscreenResScale not found: the scene keeps the game's resolution");
-    g_detail = g_game->find("_ZN12CMenuManager20m_PrefsGraphicsDetailE");
+    g_detail = g_game->find("_ZN12CMenuManager21m_PrefsGraphicsDetailE");
     g_draw_dist = g_game->find("_ZN12CMenuManager19m_PrefsDrawDistanceE");
     g_reflections = g_game->find("_ZN12CMenuManager18m_PrefsReflectionsE");
     g_shadows = g_game->find("_ZN12CMenuManager21m_PrefsDynamicShadowsE");
@@ -276,6 +277,9 @@ void use_console_detail(const Config& cfg) {
     g_legal_state = g_game->find("legalScreenState");
     g_force_draw_distance = cfg.draw_distance;
     g_files_dir = cfg.files_dir;
+    if (!g_detail || !g_draw_dist || !g_perf_index || !g_legal_state)
+        LOGW("app: detail settings not all found (detail %d, draw distance %d, device class %d, title screen %d)",
+             g_detail != 0, g_draw_dist != 0, g_perf_index != 0, g_legal_state != 0);
 }
 
 void log_detail(const char* when) {
@@ -414,6 +418,19 @@ void frame(float ms) {
     }
     Cpu::current().call(g_draw, {jni::env(), jni::find_class(kJniLib), bits});
     check_detail_once();
+    // The detail the game is using, logged whenever it changes (its saved settings load after the
+    // first frames; the menu can change it), with the title screen's state beside it
+    if (g_detail && g_draw_dist) {
+        static std::array<u32, 4> last{~0u, ~0u, ~0u, ~0u};
+        const std::array<u32, 4> now{mem::read<u32>(g_detail), mem::read<u32>(g_draw_dist),
+                                     g_perf_index ? mem::read<u32>(g_perf_index) : 0u,
+                                     g_legal_state ? mem::read<u32>(g_legal_state) : 0u};
+        if (now != last) {
+            last = now;
+            LOGI("app: title screen state %u", g_legal_state ? mem::read<u32>(g_legal_state) : 0u);
+            log_detail("now");
+        }
+    }
 }
 void set_pad(const Pad& in) {
     Pad pad = in;

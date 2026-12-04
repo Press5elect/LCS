@@ -89,6 +89,11 @@ again once, at the first start of this version (the menu's own choices are kept 
 | `msaa=N` | Multisample anti-aliasing on the 3D scene, 2, 4 or 8 samples (default 0: off; not yet tried on a console). |
 | `profile=1` | Every 600 frames, where each thread's frame time goes: the game's own code and each call it makes. |
 
+The game's GL calls run on Mesa's glthread, beside the game's own thread. The title answers the
+few questions the game and the title's own GL layer ask of GL (which buffer is bound at each draw,
+whether a framebuffer is complete, the unpack alignment) from its own records, so the game's
+thread never stops to wait for the driver to catch up.
+
 The picture goes through OpenGL ES on Zink on RADV (Vulkan): the game's GLES calls are run by
 Mesa's OpenGL ES on Zink, which draws with RADV, the Vulkan driver linked into the title. The
 console's own OpenGL is not used.

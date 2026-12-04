@@ -26,6 +26,49 @@
 #include <thread>
 #include <vector>
 
+#include <csignal>
+#include <ctime>
+#include <sys/syscall.h>
+#include <ucontext.h>
+#include <unistd.h>
+
+// --sample FROM-TO FILE: samples the game thread's host instruction pointer every millisecond of its
+// CPU time during those frames and writes them to FILE (one hex address a line); with
+// PERF_BUILDID_DIR set, Dynarmic's perf map names the guest code at each address
+namespace sampler {
+constexpr size_t kMax = 1 << 22;
+std::vector<unsigned long> g_rips(kMax);
+std::atomic<size_t> g_n{0};
+std::atomic<bool> g_on{false};
+timer_t g_timer;
+void on_prof(int, siginfo_t*, void* uc) {
+    if (!g_on.load(std::memory_order_relaxed)) return;
+    size_t i = g_n.fetch_add(1, std::memory_order_relaxed);
+    if (i < kMax) g_rips[i] = static_cast<unsigned long>(static_cast<ucontext_t*>(uc)->uc_mcontext.gregs[REG_RIP]);
+}
+void start_on_this_thread() {
+    struct sigaction sa {};
+    sa.sa_sigaction = on_prof;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigaction(SIGPROF, &sa, nullptr);
+    sigevent ev{};
+    ev.sigev_notify = SIGEV_THREAD_ID;
+    ev.sigev_signo = SIGPROF;
+    ev._sigev_un._tid = int(syscall(SYS_gettid));
+    timer_create(CLOCK_THREAD_CPUTIME_ID, &ev, &g_timer);
+    itimerspec its{};
+    its.it_interval.tv_nsec = its.it_value.tv_nsec = 1000000;
+    timer_settime(g_timer, 0, &its, nullptr);
+}
+void write(const std::string& file) {
+    std::FILE* f = std::fopen(file.c_str(), "w");
+    if (!f) return;
+    const size_t n = std::min(g_n.load(), kMax);
+    for (size_t i = 0; i < n; ++i) std::fprintf(f, "%lx\n", g_rips[i]);
+    std::fclose(f);
+}
+}  // namespace sampler
+
 using namespace lcs;
 
 namespace {
@@ -47,7 +90,8 @@ void screenshot(const std::string& path) {
 int main(int argc, char** argv) {
     ios::app::Config cfg;
     std::string data = "./lcs-ios-data";
-    int frames = 600, shot_every = 0, msaa = 0;
+    int frames = 600, shot_every = 0, msaa = 0, sample_first = 0, sample_last = -1;
+    std::string sample_file;
     int pace_fps = 0;
     int trace_first = 0, trace_last = -1;  // --trace-frames FIRST-LAST: the import trace for those frames only
     std::vector<unsigned long long> peeks;
@@ -78,6 +122,10 @@ int main(int argc, char** argv) {
         else if (a == "--trace-frames") std::sscanf(next().c_str(), "%d-%d", &trace_first, &trace_last);
         else if (a == "--unsafe-fp") cfg.unsafe_fp = true;
         else if (a == "--profile") ios::cpu64::set_profiling(true);
+        else if (a == "--sample") {
+            std::sscanf(next().c_str(), "%d-%d", &sample_first, &sample_last);
+            sample_file = next();
+        }
         else if (a == "--msaa") msaa = std::atoi(next().c_str());
         else if (a == "--render-scale") cfg.render_scale = std::strtof(next().c_str(), nullptr);
         else if (a == "--no-skip-tap") cfg.skip_tap_to_continue = false;  // "Tap To Continue" waits
@@ -125,7 +173,12 @@ int main(int argc, char** argv) {
     }).detach();
     auto t0 = std::chrono::steady_clock::now();
     auto next_frame = t0;
+    if (!sample_file.empty()) sampler::start_on_this_thread();
     for (int f = 1; f <= frames; ++f) {
+        if (!sample_file.empty()) {
+            sampler::g_on = f >= sample_first && f <= sample_last;
+            if (f == sample_last + 1) sampler::write(sample_file);
+        }
         if (pace_fps > 0) {  // real time: the game's timers and timed screens run as on a device
             next_frame += std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(1.0 / pace_fps));
             std::this_thread::sleep_until(next_frame);

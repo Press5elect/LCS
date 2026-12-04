@@ -24,6 +24,8 @@ SPECIAL = {
     # framebuffers and renderbuffers: followed for MSAA (gl_msaa.h)
     "glBindFramebuffer", "glBindRenderbuffer", "glFramebufferTexture2D", "glFramebufferRenderbuffer",
     "glRenderbufferStorage", "glDeleteFramebuffers", "glDeleteRenderbuffers",
+    "glCheckFramebufferStatus",  # answered from a cache (gl_fbstatus.h)
+    "glBindBuffer", "glDeleteBuffers", "glPixelStorei",  # followed (gl_bindings.h)
 }
 
 FLOAT_TYPES = {"GLfloat", "GLclampf"}
@@ -37,6 +39,8 @@ SPECIAL64 = {
     "glDeleteBuffers", "glTexParameteri", "glTexParameterf",
     "glBindFramebuffer", "glBindRenderbuffer", "glFramebufferTexture2D", "glFramebufferRenderbuffer",
     "glRenderbufferStorage", "glDeleteFramebuffers", "glDeleteRenderbuffers",
+    "glCheckFramebufferStatus",  # answered from a cache (gl_fbstatus.h)
+    "glBindBuffer", "glPixelStorei",  # followed (gl_bindings.h)
 }
 
 

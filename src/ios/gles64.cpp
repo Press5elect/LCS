@@ -12,6 +12,8 @@
 #include "hle/etc1.h"
 #include "ios/hle64.h"
 #include "ios/pvrtc.h"
+#include "hle/gl_bindings.h"
+#include "hle/gl_fbstatus.h"
 #include "hle/gl_msaa.h"
 
 #include <GLES2/gl2.h>
@@ -92,9 +94,11 @@ using gl::api;
 namespace {
 
 GLint bound(GLenum binding) {
-    GLint v = 0;
-    api.glGetIntegerv(binding, &v);
-    return v;
+    return GLint(gl_bindings::bound(binding, [](unsigned b) {
+        GLint v = 0;
+        api.glGetIntegerv(b, &v);
+        return unsigned(v);
+    }));
 }
 GLenum binding_of(GLenum target) {
     return target == GL_ELEMENT_ARRAY_BUFFER ? GL_ELEMENT_ARRAY_BUFFER_BINDING : GL_ARRAY_BUFFER_BINDING;
@@ -236,6 +240,7 @@ HLE(_glBindFramebuffer) {
     GLenum target = u32(c.x(0));
     GLuint fbo = u32(c.x(1));
     gl_msaa::on_bind_framebuffer(target, fbo);
+    gl_fbstatus::on_bind(target, fbo);
     api.glBindFramebuffer(target, fbo);
 }
 HLE(_glBindRenderbuffer) {
@@ -248,31 +253,39 @@ HLE(_glFramebufferTexture2D) {
     GLenum target = u32(c.x(0)), attachment = u32(c.x(1)), textarget = u32(c.x(2));
     GLuint tex = u32(c.x(3));
     GLint level = s32(u32(c.x(4)));
+    gl_fbstatus::on_attach(target, attachment, tex);
     if (!gl_msaa::on_framebuffer_texture2d(target, attachment, textarget, tex, level))
         api.glFramebufferTexture2D(target, attachment, textarget, tex, level);
 }
 HLE(_glFramebufferRenderbuffer) {
     GLenum target = u32(c.x(0)), attachment = u32(c.x(1)), rbtarget = u32(c.x(2));
     GLuint rb = u32(c.x(3));
+    gl_fbstatus::on_attach(target, attachment, rb);
     if (!gl_msaa::on_framebuffer_renderbuffer(target, attachment, rbtarget, rb))
         api.glFramebufferRenderbuffer(target, attachment, rbtarget, rb);
 }
 HLE(_glRenderbufferStorage) {
     GLenum target = u32(c.x(0)), format = u32(c.x(1));
     GLsizei w = s32(u32(c.x(2))), h = s32(u32(c.x(3)));
+    gl_fbstatus::on_storage();
     if (!gl_msaa::on_renderbuffer_storage(target, format, w, h)) api.glRenderbufferStorage(target, format, w, h);
 }
 HLE(_glDeleteFramebuffers) {
     GLsizei n = s32(u32(c.x(0)));
     const GLuint* ids = reinterpret_cast<const GLuint*>(mem::g2h(to_g(c.x(1))));
     gl_msaa::on_delete_framebuffers(n, ids);
+    gl_fbstatus::on_delete(n, ids);
     api.glDeleteFramebuffers(n, ids);
 }
 HLE(_glDeleteRenderbuffers) {
     GLsizei n = s32(u32(c.x(0)));
     const GLuint* ids = reinterpret_cast<const GLuint*>(mem::g2h(to_g(c.x(1))));
     gl_msaa::on_delete_renderbuffers(n, ids);
+    gl_fbstatus::on_storage();
     api.glDeleteRenderbuffers(n, ids);
+}
+HLE(_glCheckFramebufferStatus) {  // answered from the cache when it can be (gl_fbstatus.h)
+    c.ret(u64(gl_fbstatus::status(u32(c.x(0)), [](unsigned t) { return unsigned(api.glCheckFramebufferStatus(t)); })));
 }
 
 HLE(_glBufferData) {
@@ -297,6 +310,7 @@ HLE(_glDeleteBuffers) {
             g_bufs.erase(it);
         }
     }
+    gl_bindings::delete_buffers(n, static_cast<const GLuint*>(mem::g2h(names)));
     api.glDeleteBuffers(n, static_cast<const GLuint*>(mem::g2h(names)));
 }
 
@@ -345,7 +359,7 @@ void log_format(GLenum format) {
 void upload_rgba(bool sub, GLenum target, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt,
                  const void* px) {
     GLint align = 4;
-    api.glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
+    align = gl_bindings::unpack_alignment();  // followed: asking glthread would wait for the driver
     api.glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     if (sub) api.glTexSubImage2D(target, level, x, y, w, h, fmt, GL_UNSIGNED_BYTE, px);
     else api.glTexImage2D(target, level, GLint(fmt), w, h, 0, fmt, GL_UNSIGNED_BYTE, px);
@@ -403,9 +417,21 @@ HLE(_glCompressedTexSubImage2D) {  // target, level, x, y, w, h, format, size; d
 }
 
 HLE(_glGenVertexArraysOES) { api.glGenVertexArrays(s32(u32(c.x(0))), static_cast<GLuint*>(mem::g2h(to_g(c.x(1))))); }
-HLE(_glBindVertexArrayOES) { api.glBindVertexArray(u32(c.x(0))); }
+HLE(_glBindVertexArrayOES) {
+    gl_bindings::bind_vertex_array(u32(c.x(0)));
+    api.glBindVertexArray(u32(c.x(0)));
+}
 HLE(_glDeleteVertexArraysOES) {
+    gl_bindings::delete_vertex_arrays(s32(u32(c.x(0))), static_cast<const GLuint*>(mem::g2h(to_g(c.x(1)))));
     api.glDeleteVertexArrays(s32(u32(c.x(0))), static_cast<const GLuint*>(mem::g2h(to_g(c.x(1)))));
+}
+HLE(_glPixelStorei) {
+    gl_bindings::pixel_store(u32(c.x(0)), s32(u32(c.x(1))));
+    api.glPixelStorei(u32(c.x(0)), s32(u32(c.x(1))));
+}
+HLE(_glBindBuffer) {
+    gl_bindings::bind_buffer(u32(c.x(0)), u32(c.x(1)));
+    api.glBindBuffer(u32(c.x(0)), u32(c.x(1)));
 }
 
 }  // namespace lcs::ios::hle

@@ -5,6 +5,8 @@
 #include "core/gfx.h"
 #include "hle/etc1.h"
 #include "hle/gles.h"
+#include "hle/gl_bindings.h"
+#include "hle/gl_fbstatus.h"
 #include "hle/gl_msaa.h"
 
 #include "core/stream_stats.h"
@@ -95,9 +97,11 @@ namespace {
 constexpr GLenum kEtc1 = 0x8D64;  // GL_ETC1_RGB8_OES
 
 GLint bound(GLenum binding) {
-    GLint v = 0;
-    api.glGetIntegerv(binding, &v);
-    return v;
+    return GLint(gl_bindings::bound(binding, [](unsigned b) {
+        GLint v = 0;
+        api.glGetIntegerv(b, &v);
+        return unsigned(v);
+    }));
 }
 
 }  // namespace
@@ -181,6 +185,7 @@ HLE(glBindFramebuffer) {
     GLenum target = A(c, 0);
     GLuint fbo = A(c, 1);
     gl_msaa::on_bind_framebuffer(target, fbo);
+    gl_fbstatus::on_bind(target, fbo);
     api.glBindFramebuffer(target, fbo);
 }
 HLE(glBindRenderbuffer) {
@@ -193,31 +198,39 @@ HLE(glFramebufferTexture2D) {
     GLenum target = A(c, 0), attachment = A(c, 1), textarget = A(c, 2);
     GLuint tex = A(c, 3);
     GLint level = s32(A(c, 4));
+    gl_fbstatus::on_attach(target, attachment, tex);
     if (!gl_msaa::on_framebuffer_texture2d(target, attachment, textarget, tex, level))
         api.glFramebufferTexture2D(target, attachment, textarget, tex, level);
 }
 HLE(glFramebufferRenderbuffer) {
     GLenum target = A(c, 0), attachment = A(c, 1), rbtarget = A(c, 2);
     GLuint rb = A(c, 3);
+    gl_fbstatus::on_attach(target, attachment, rb);
     if (!gl_msaa::on_framebuffer_renderbuffer(target, attachment, rbtarget, rb))
         api.glFramebufferRenderbuffer(target, attachment, rbtarget, rb);
 }
 HLE(glRenderbufferStorage) {
     GLenum target = A(c, 0), format = A(c, 1);
     GLsizei w = s32(A(c, 2)), h = s32(A(c, 3));
+    gl_fbstatus::on_storage();
     if (!gl_msaa::on_renderbuffer_storage(target, format, w, h)) api.glRenderbufferStorage(target, format, w, h);
 }
 HLE(glDeleteFramebuffers) {
     GLsizei n = s32(A(c, 0));
     const GLuint* ids = reinterpret_cast<const GLuint*>(mem::g2h(A(c, 1)));
     gl_msaa::on_delete_framebuffers(n, ids);
+    gl_fbstatus::on_delete(n, ids);
     api.glDeleteFramebuffers(n, ids);
 }
 HLE(glDeleteRenderbuffers) {
     GLsizei n = s32(A(c, 0));
     const GLuint* ids = reinterpret_cast<const GLuint*>(mem::g2h(A(c, 1)));
     gl_msaa::on_delete_renderbuffers(n, ids);
+    gl_fbstatus::on_storage();
     api.glDeleteRenderbuffers(n, ids);
+}
+HLE(glCheckFramebufferStatus) {  // answered from the cache when it can be (gl_fbstatus.h)
+    c.ret(gl_fbstatus::status(A(c, 0), [](unsigned t) { return unsigned(api.glCheckFramebufferStatus(t)); }));
 }
 
 // Compressed textures. The game's textures are ETC1 (its Textures_ETC sets); the console's GPU has
@@ -244,7 +257,7 @@ HLE(glCompressedTexImage2D) {
         rgb.resize(size_t(w) * size_t(h) * 3);
         etc1::decode(data, w, h, rgb.data());
         GLint align = 4;
-        api.glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
+        align = gl_bindings::unpack_alignment();  // followed: asking glthread would wait for the driver
         api.glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         api.glTexImage2D(target, level, GL_RGB, w, h, border, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
         api.glPixelStorei(GL_UNPACK_ALIGNMENT, align);
@@ -255,8 +268,26 @@ HLE(glCompressedTexImage2D) {
 
 // OES_vertex_array_object, carried out with GLES3's vertex arrays.
 HLE(glGenVertexArraysOES) { api.glGenVertexArrays(s32(A(c, 0)), P<GLuint>(c, 1)); }
-HLE(glBindVertexArrayOES) { api.glBindVertexArray(A(c, 0)); }
-HLE(glDeleteVertexArraysOES) { api.glDeleteVertexArrays(s32(A(c, 0)), P<const GLuint>(c, 1)); }
+HLE(glBindVertexArrayOES) {
+    gl_bindings::bind_vertex_array(A(c, 0));
+    api.glBindVertexArray(A(c, 0));
+}
+HLE(glDeleteVertexArraysOES) {
+    gl_bindings::delete_vertex_arrays(s32(A(c, 0)), P<const GLuint>(c, 1));
+    api.glDeleteVertexArrays(s32(A(c, 0)), P<const GLuint>(c, 1));
+}
+HLE(glPixelStorei) {
+    gl_bindings::pixel_store(A(c, 0), s32(A(c, 1)));
+    api.glPixelStorei(A(c, 0), s32(A(c, 1)));
+}
+HLE(glBindBuffer) {
+    gl_bindings::bind_buffer(A(c, 0), A(c, 1));
+    api.glBindBuffer(A(c, 0), A(c, 1));
+}
+HLE(glDeleteBuffers) {
+    gl_bindings::delete_buffers(s32(A(c, 0)), P<const GLuint>(c, 1));
+    api.glDeleteBuffers(s32(A(c, 0)), P<const GLuint>(c, 1));
+}
 HLE(glIsVertexArrayOES) { c.ret(api.glIsVertexArray(A(c, 0))); }
 
 // ---- EGL: the game makes its own contexts for loading on other threads ------------------------------
