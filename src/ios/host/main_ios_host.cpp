@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <map>
 #include <set>
+#include <dlfcn.h>
 #include <string>
 #include <thread>
 #include <vector>
@@ -44,13 +45,19 @@
 namespace sampler {
 constexpr size_t kMax = 1 << 22;
 std::vector<unsigned long> g_rips(kMax);
+std::vector<int> g_frames(kMax);
+std::vector<std::pair<int, float>> g_frame_ms;  // each sampled frame's game time
 std::atomic<size_t> g_n{0};
 std::atomic<bool> g_on{false};
+std::atomic<int> g_frame{0};
 timer_t g_timer;
 void on_prof(int, siginfo_t*, void* uc) {
     if (!g_on.load(std::memory_order_relaxed)) return;
     size_t i = g_n.fetch_add(1, std::memory_order_relaxed);
-    if (i < kMax) g_rips[i] = static_cast<unsigned long>(static_cast<ucontext_t*>(uc)->uc_mcontext.gregs[REG_RIP]);
+    if (i < kMax) {
+        g_rips[i] = static_cast<unsigned long>(static_cast<ucontext_t*>(uc)->uc_mcontext.gregs[REG_RIP]);
+        g_frames[i] = g_frame.load(std::memory_order_relaxed);
+    }
 }
 void start_on_this_thread() {
     struct sigaction sa {};
@@ -66,11 +73,17 @@ void start_on_this_thread() {
     its.it_interval.tv_nsec = its.it_value.tv_nsec = 1000000;
     timer_settime(g_timer, 0, &its, nullptr);
 }
+// "base ADDR" (the executable's load address, for naming host code), then "S frame rip" for each
+// sample and "F frame ms" for each sampled frame's game time
 void write(const std::string& file) {
     std::FILE* f = std::fopen(file.c_str(), "w");
     if (!f) return;
+    Dl_info info{};
+    dladdr(reinterpret_cast<void*>(&write), &info);
+    std::fprintf(f, "base %lx\n", reinterpret_cast<unsigned long>(info.dli_fbase));
     const size_t n = std::min(g_n.load(), kMax);
-    for (size_t i = 0; i < n; ++i) std::fprintf(f, "%lx\n", g_rips[i]);
+    for (size_t i = 0; i < n; ++i) std::fprintf(f, "S %d %lx\n", g_frames[i], g_rips[i]);
+    for (const auto& [fr, ms] : g_frame_ms) std::fprintf(f, "F %d %.2f\n", fr, ms);
     std::fclose(f);
 }
 }  // namespace sampler
@@ -198,6 +211,7 @@ int main(int argc, char** argv) {
     for (int f = 1; f <= frames; ++f) {
         if (!sample_file.empty()) {
             sampler::g_on = f >= sample_first && f <= sample_last;
+            sampler::g_frame = f;
             if (f == sample_last + 1) sampler::write(sample_file);
         }
         if (pace_fps > 0) {  // real time: the game's timers and timed screens run as on a device
@@ -243,7 +257,10 @@ int main(int argc, char** argv) {
             }
             ios::gamecontroller::set_pad(p);
         }
+        const auto game_t0 = std::chrono::steady_clock::now();
         ios::app::frame();
+        if (sampler::g_on)
+            sampler::g_frame_ms.push_back({f, std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - game_t0).count()});
         const bool shot = (shot_every && f % shot_every == 0) || shot_at.count(f);
         if (shot && smaa) screenshot(data + "/shots/frame" + std::to_string(f) + "-before-smaa.png");
         gfx::present();
