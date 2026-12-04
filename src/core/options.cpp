@@ -54,6 +54,7 @@ void save() {
         const std::string key = trim(body.substr(0, eq));
         for (size_t i = 0; i < g.items.size(); ++i) {
             if (g.items[i].key != key || g.index[i] < 0) continue;
+            if (g.items[i].value == g.at_start[i]) continue;  // not changed here: the line stays as it was
             const std::string comment = hash == std::string::npos ? "" : "  " + line.substr(hash);
             line = key + "=" + g.items[i].choices[size_t(g.index[i])].value + comment;
             written[i] = true;
