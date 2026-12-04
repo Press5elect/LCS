@@ -5,6 +5,7 @@
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #pragma once
 
+#include <functional>
 #include <string>
 
 namespace lcs::ios::app {
@@ -16,6 +17,7 @@ struct Config {
     double scale = 2.0;      // pixels per point the game is told (its interface scales with it)
     bool unsafe_fp = false;
     bool skip_tap_to_continue = true;  // the title screen's "Tap To Continue" answered with a press of A
+    std::function<void()> quit;  // the menu's Quit Game, Yes: close the program; empty: logged only
 };
 
 bool boot(const Config& cfg);  // on the render thread, with the GL context current

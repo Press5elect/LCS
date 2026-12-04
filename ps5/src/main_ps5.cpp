@@ -12,10 +12,15 @@
 //   fast_poll=0     the main thread's 1 ms polling sleeps as the game asks (on: 100 us)
 //   unsafe_fp=0     Dynarmic's exact floating point (on: its unsafe FP optimisations)
 //   skip_tap=0      the title screen's "Tap To Continue" waits for the player (on: it continues by itself)
+//   fps=N           frames a second the game runs at (default 60, what it was made for; 0: unpaced, as fast as
+//                   the display allows)
+//   anisotropy=N    anisotropic texture filtering, 1 to 16 (default 16; 0 or 1: the game's own filtering)
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/cpu.h"
 #include "core/gfx.h"
 #include "core/log.h"
+#include "hle/gles.h"
+#include "pacer.h"
 #include "core/memory.h"
 #include "game/app.h"
 #include "platform.h"
@@ -153,9 +158,12 @@ int main() {
 
     auto settings = read_settings(data + "/settings.txt");
     auto on = [&](const char* key) { return settings.count(key) ? settings[key] != "0" : true; };
+    auto num = [&](const char* key, int def) { return settings.count(key) ? std::atoi(settings[key].c_str()) : def; };
     const bool glthread = on("glthread");
-    LOGI("settings: glthread=%d fast_poll=%d unsafe_fp=%d skip_tap=%d", glthread, on("fast_poll"), on("unsafe_fp"),
-         on("skip_tap"));
+    const int fps = num("fps", 60), anisotropy = num("anisotropy", 16);
+    LOGI("settings: glthread=%d fast_poll=%d unsafe_fp=%d skip_tap=%d fps=%d anisotropy=%d", glthread, on("fast_poll"),
+         on("unsafe_fp"), on("skip_tap"), fps, anisotropy);
+    gl::set_anisotropy(anisotropy);
 
     if (!gfx::init(1920, 1080)) stay("graphics did not start (see the lines above)");
     if (glthread) LOGI("gfx: glthread %s", gfx::enable_glthread() ? "on" : "not available");
@@ -196,9 +204,12 @@ int main() {
         }
     }).detach();
 
+    FramePacer pacer;
+    pacer.set_fps(fps);
     auto t0 = std::chrono::steady_clock::now();
     auto last = t0, last_flush = t0;
     for (int f = 1;; ++f) {
+        pacer.wait();
         auto now = std::chrono::steady_clock::now();
         float ms = std::chrono::duration<float, std::milli>(now - last).count();
         last = now;
@@ -210,7 +221,7 @@ int main() {
         gfx::present();  // waits for the display's vertical blank
         if (f % 600 == 0) {
             double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-            LOGI("%d frames, %.1f fps average", f, f / s);
+            LOGI("%d frames, %.1f fps average; %s", f, f / s, pacer.report().c_str());
         }
         if (now - last_flush > std::chrono::seconds(2)) {
             log::flush();

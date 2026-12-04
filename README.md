@@ -60,7 +60,7 @@ boot log and waits: close it with the PS button.
 | Options | Start |
 | Touch pad (press) | Back |
 
-Optional settings go in `/data/lcs/settings.txt`, one `key=value` a line. All four are on unless
+Optional settings go in `/data/lcs/settings.txt`, one `key=value` a line. These four are on unless
 turned off there:
 
 | Setting | What turning it off does |
@@ -70,13 +70,19 @@ turned off there:
 | `unsafe_fp=0` | The CPU emulation's exact floating point, instead of Dynarmic's faster unsafe floating-point optimisations. |
 | `skip_tap=0` | The title screen's "Tap To Continue" waits for Cross again. By default the title presses Cross for you there, so the game goes straight to the main menu. |
 
+Two more take a number: `fps=N` (default 60) starts the game's frames at N a second, the rate it
+was made for, so its cutscenes, animation and sound stay in step (`fps=0`: unpaced, as fast as the
+display allows); `anisotropy=N` (default 16) sets the anisotropic filtering of the game's
+mipmapped textures (`anisotropy=1`: off). The boot log reports the frame times every 600 frames
+(minimum, average, maximum, and how many frames ran late).
+
 The picture goes through OpenGL ES on Zink on RADV (Vulkan): the game's GLES calls are run by
 Mesa's OpenGL ES on Zink, which draws with RADV, the Vulkan driver linked into the title. The
 console's own OpenGL is not used.
 
 ## The iOS build (test)
 
-A second title, `PPSA99253` ("LCS (iOS)"), runs the iOS release of the game (version 2.4.152)
+A second title, `PPSA99253`, runs the iOS release of the game (version 2.4.152)
 instead: its arm64 executable on Dynarmic's A64 JIT, with libSystem, libc++, the Objective-C
 runtime, Foundation, UIKit, GLKit, OpenGL ES 2, OpenAL and GameController answered by the loader
 (`src/ios/`). It installs beside the Android title; neither touches the other's files.
@@ -94,7 +100,9 @@ Triangle are A, B, X, Y; L1, R1, L2, R2, the sticks and the D-pad are the same; 
 pause button. `/data/lcs-ios/settings.txt` takes `glthread=0` (off; on by default),
 `unsafe_fp=1` (Dynarmic's unsafe FP; off by default, untested on the console), `skip_tap=0`
 ("Tap To Continue" waits for Cross again; by default the game goes straight to the main menu) and
-`resolution=WxH`.
+`resolution=WxH`, `fps=N` (default: the rate the game asks for, 60; `fps=0`: unpaced) and
+`anisotropy=N` (default 16; 1: off). The main and pause menus have a Quit tile, which closes the
+title after the game's "Are you sure?".
 
 On the PC build (`gtalcs-ios-host`) the iOS game boots, is driven through its menus by the
 controller, and starts a new game: the opening cutscene with subtitles, then play in the world.

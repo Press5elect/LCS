@@ -19,6 +19,8 @@ SPECIAL = {
     "glShaderSource",            # an array of guest pointers
     "glGetVertexAttribPointerv", # writes a pointer back
     "glCompressedTexImage2D",    # ETC1 is decoded before upload
+    "glTexParameteri",           # anisotropic filtering added to mipmapped textures
+    "glTexParameterf",           # same
 }
 
 FLOAT_TYPES = {"GLfloat", "GLclampf"}
@@ -29,7 +31,7 @@ WIDE_TYPES = {"GLintptr", "GLsizeiptr"}  # 64-bit on arm64
 SPECIAL64 = {
     "glGetString", "glVertexAttribPointer", "glDrawElements", "glShaderSource",
     "glGetVertexAttribPointerv", "glCompressedTexImage2D", "glCompressedTexSubImage2D", "glBufferData", "glBufferSubData",
-    "glDeleteBuffers",
+    "glDeleteBuffers", "glTexParameteri", "glTexParameterf",
 }
 
 

@@ -390,9 +390,7 @@ HLE(glStencilMaskSeparate) { api.glStencilMaskSeparate(static_cast<GLenum>(A(c, 
 HLE(glStencilOp) { api.glStencilOp(static_cast<GLenum>(A(c, 0)), static_cast<GLenum>(A(c, 1)), static_cast<GLenum>(A(c, 2))); }
 HLE(glStencilOpSeparate) { api.glStencilOpSeparate(static_cast<GLenum>(A(c, 0)), static_cast<GLenum>(A(c, 1)), static_cast<GLenum>(A(c, 2)), static_cast<GLenum>(A(c, 3))); }
 HLE(glTexImage2D) { api.glTexImage2D(static_cast<GLenum>(A(c, 0)), static_cast<GLint>(s32(A(c, 1))), static_cast<GLint>(s32(A(c, 2))), static_cast<GLsizei>(s32(A(c, 3))), static_cast<GLsizei>(s32(A(c, 4))), static_cast<GLint>(s32(A(c, 5))), static_cast<GLenum>(A(c, 6)), static_cast<GLenum>(A(c, 7)), reinterpret_cast<const void *>(mem::g2h(A(c, 8)))); }
-HLE(glTexParameterf) { api.glTexParameterf(static_cast<GLenum>(A(c, 0)), static_cast<GLenum>(A(c, 1)), F(c, 2)); }
 HLE(glTexParameterfv) { api.glTexParameterfv(static_cast<GLenum>(A(c, 0)), static_cast<GLenum>(A(c, 1)), reinterpret_cast<const GLfloat *>(mem::g2h(A(c, 2)))); }
-HLE(glTexParameteri) { api.glTexParameteri(static_cast<GLenum>(A(c, 0)), static_cast<GLenum>(A(c, 1)), static_cast<GLint>(s32(A(c, 2)))); }
 HLE(glTexParameteriv) { api.glTexParameteriv(static_cast<GLenum>(A(c, 0)), static_cast<GLenum>(A(c, 1)), reinterpret_cast<const GLint *>(mem::g2h(A(c, 2)))); }
 HLE(glTexSubImage2D) { api.glTexSubImage2D(static_cast<GLenum>(A(c, 0)), static_cast<GLint>(s32(A(c, 1))), static_cast<GLint>(s32(A(c, 2))), static_cast<GLint>(s32(A(c, 3))), static_cast<GLsizei>(s32(A(c, 4))), static_cast<GLsizei>(s32(A(c, 5))), static_cast<GLenum>(A(c, 6)), static_cast<GLenum>(A(c, 7)), reinterpret_cast<const void *>(mem::g2h(A(c, 8)))); }
 HLE(glUniform1f) { api.glUniform1f(static_cast<GLint>(s32(A(c, 0))), F(c, 1)); }
@@ -524,9 +522,7 @@ HLE(_glStencilMaskSeparate) { api.glStencilMaskSeparate(static_cast<GLenum>(u32(
 HLE(_glStencilOp) { api.glStencilOp(static_cast<GLenum>(u32(c.x(0))), static_cast<GLenum>(u32(c.x(1))), static_cast<GLenum>(u32(c.x(2)))); }
 HLE(_glStencilOpSeparate) { api.glStencilOpSeparate(static_cast<GLenum>(u32(c.x(0))), static_cast<GLenum>(u32(c.x(1))), static_cast<GLenum>(u32(c.x(2))), static_cast<GLenum>(u32(c.x(3)))); }
 HLE(_glTexImage2D) { api.glTexImage2D(static_cast<GLenum>(u32(c.x(0))), static_cast<GLint>(s32(u32(c.x(1)))), static_cast<GLint>(s32(u32(c.x(2)))), static_cast<GLsizei>(s32(u32(c.x(3)))), static_cast<GLsizei>(s32(u32(c.x(4)))), static_cast<GLint>(s32(u32(c.x(5)))), static_cast<GLenum>(u32(c.x(6))), static_cast<GLenum>(u32(c.x(7))), reinterpret_cast<const void *>(mem::g2h(to_g(mem::read<u64>(to_g(c.sp() + 0)))))); }
-HLE(_glTexParameterf) { api.glTexParameterf(static_cast<GLenum>(u32(c.x(0))), static_cast<GLenum>(u32(c.x(1))), c.s(0)); }
 HLE(_glTexParameterfv) { api.glTexParameterfv(static_cast<GLenum>(u32(c.x(0))), static_cast<GLenum>(u32(c.x(1))), reinterpret_cast<const GLfloat *>(mem::g2h(to_g(c.x(2))))); }
-HLE(_glTexParameteri) { api.glTexParameteri(static_cast<GLenum>(u32(c.x(0))), static_cast<GLenum>(u32(c.x(1))), static_cast<GLint>(s32(u32(c.x(2))))); }
 HLE(_glTexParameteriv) { api.glTexParameteriv(static_cast<GLenum>(u32(c.x(0))), static_cast<GLenum>(u32(c.x(1))), reinterpret_cast<const GLint *>(mem::g2h(to_g(c.x(2))))); }
 HLE(_glTexSubImage2D) { api.glTexSubImage2D(static_cast<GLenum>(u32(c.x(0))), static_cast<GLint>(s32(u32(c.x(1)))), static_cast<GLint>(s32(u32(c.x(2)))), static_cast<GLint>(s32(u32(c.x(3)))), static_cast<GLsizei>(s32(u32(c.x(4)))), static_cast<GLsizei>(s32(u32(c.x(5)))), static_cast<GLenum>(u32(c.x(6))), static_cast<GLenum>(u32(c.x(7))), reinterpret_cast<const void *>(mem::g2h(to_g(mem::read<u64>(to_g(c.sp() + 0)))))); }
 HLE(_glUniform1f) { api.glUniform1f(static_cast<GLint>(s32(u32(c.x(0)))), c.s(0)); }

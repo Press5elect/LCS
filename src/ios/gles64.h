@@ -3,5 +3,6 @@
 #pragma once
 
 namespace lcs::ios::gl {
-bool load();  // fills the entry point table from gfx::get_proc; call with the main context current
+bool load();
+void set_anisotropy(int level);  // 0/1: the game's own filtering; up to 16 (the GPU's maximum)  // fills the entry point table from gfx::get_proc; call with the main context current
 }  // namespace lcs::ios::gl

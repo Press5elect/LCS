@@ -14,6 +14,9 @@
 //   unsafe_fp=1          Dynarmic's unsafe FP optimisations (off by default: untested here)
 //   skip_tap=0           the title screen's "Tap To Continue" waits for Cross (on: it continues by itself)
 //   resolution=WxH       the display size asked for (default 1920x1080)
+//   fps=N                frames a second (default: what the game asks for, 60; 0: unpaced, as fast as the
+//                        display allows)
+//   anisotropy=N         anisotropic texture filtering, 1 to 16 (default 16; 0 or 1: the game's own filtering)
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/gfx.h"
 #include "core/log.h"
@@ -22,6 +25,8 @@
 #include "ios/cpu64.h"
 #include "ios/gamecontroller.h"
 #include "ios/ipa.h"
+#include "ios/gles64.h"
+#include "pacer.h"
 #include "platform.h"
 
 #include <ps5platform/fp.h>
@@ -155,9 +160,13 @@ int main() {
     const bool glthread = flag("glthread", true);
     const bool unsafe_fp = flag("unsafe_fp", false);
     const bool skip_tap = flag("skip_tap", true);
+    auto num = [&](const char* key, int def) { return settings.count(key) ? std::atoi(settings[key].c_str()) : def; };
+    const int fps = num("fps", -1), anisotropy = num("anisotropy", 16);  // fps -1: what the game asks for
     int w = 1920, h = 1080;
     if (settings.count("resolution")) std::sscanf(settings["resolution"].c_str(), "%dx%d", &w, &h);
-    LOGI("settings: glthread=%d unsafe_fp=%d skip_tap=%d resolution=%dx%d", glthread, unsafe_fp, skip_tap, w, h);
+    LOGI("settings: glthread=%d unsafe_fp=%d skip_tap=%d resolution=%dx%d fps=%s anisotropy=%d", glthread, unsafe_fp,
+         skip_tap, w, h, fps < 0 ? "game" : std::to_string(fps).c_str(), anisotropy);
+    ios::gl::set_anisotropy(anisotropy);
 
     if (!gfx::init(w, h)) stay("graphics did not start (see the lines above)");
     if (glthread) LOGI("gfx: glthread %s", gfx::enable_glthread() ? "on" : "not available");
@@ -199,6 +208,11 @@ int main() {
     cfg.scale = cfg.height >= 2160 ? 4.0 : 2.0;
     cfg.unsafe_fp = unsafe_fp;
     cfg.skip_tap_to_continue = skip_tap;
+    // Quit Game, Yes: the shell closes the title (never exit(): see platform.c)
+    cfg.quit = [] {
+        log::flush();
+        catchReturnFromMain(0);
+    };
     LOGI("display: %dx%d, scale %.0f", cfg.width, cfg.height, cfg.scale);
     if (!pad_open()) LOGW("pad: no controller yet (it is looked for again every second)");
 
@@ -222,9 +236,12 @@ int main() {
         }
     }).detach();
 
+    FramePacer pacer;
     auto t0 = std::chrono::steady_clock::now();
     auto last_flush = t0;
     for (int f = 1;; ++f) {
+        pacer.set_fps(fps < 0 ? ios::app::preferred_fps() : fps);
+        pacer.wait();
         pad p{};
         pad_poll(&p);
         s_frame.store(f);
@@ -236,10 +253,10 @@ int main() {
             double s = std::chrono::duration<double>(now - t0).count();
             gfx::SwapTimes st;
             if (gfx::swap_times(st))
-                LOGI("%d frames, %.1f fps average (last swap: flush %.2f ms, gpu %.2f ms, present %.2f ms)", f, f / s,
-                     st.flush_ms, st.gpu_ms, st.present_ms);
+                LOGI("%d frames, %.1f fps average; %s (last swap: flush %.2f ms, gpu %.2f ms, present %.2f ms)", f,
+                     f / s, pacer.report().c_str(), st.flush_ms, st.gpu_ms, st.present_ms);
             else
-                LOGI("%d frames, %.1f fps average", f, f / s);
+                LOGI("%d frames, %.1f fps average; %s", f, f / s, pacer.report().c_str());
         }
         if (now - last_flush > std::chrono::seconds(2)) {
             log::flush();

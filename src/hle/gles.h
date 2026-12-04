@@ -9,6 +9,7 @@
 namespace lcs::gl {
 bool load();  // fills the entry point table from gfx::get_proc; call with the main context current
 const std::string& extensions();
+void set_anisotropy(int level);  // 0/1: the game's own filtering; up to 16 (the GPU's maximum)
 }  // namespace lcs::gl
 
 namespace lcs::hle {

@@ -142,6 +142,31 @@ void use_dualsense_glyphs(const macho::Image& game) {
 // entries after them move up): RS_MOFR, the "Rockstar Games" tile of the main and pause menus
 // (its page holds only the store, Rockstar Warehouse and Social Club links), and SOC_OUT, the
 // Social Club sign-out in the game settings. The table is checked before anything is changed.
+// Quit Game, Yes (the frontend's action 85): the Android release calls cDMAudio::Service, then
+// OS_QuitApp, which closes the program. In the iOS release OS_QuitApp is empty and inlined away,
+// leaving only the call to cDMAudio::Service (file 0x1000ce500, after the case's adrp/add of
+// &DMAudio). That call becomes the title's quit; the instructions are checked first.
+std::function<void()> g_quit;
+void quit_from_menu(const macho::Image& game) {
+    constexpr u64 kCase = 0x1000ce4f8ull;
+    static const u32 kExpect[] = {0x90002d60u, 0x9111c000u, 0x94016e44u, 0x17fffdefu};  // adrp, add, bl, b
+    u32* code = static_cast<u32*>(mem::g2h(gaddr(game.to_guest(kCase))));
+    for (int i = 0; i < 4; ++i)
+        if (code[i] != kExpect[i]) {
+            LOGW("app: Quit Game: the quit case is not where this version has it (%08x at +%d); Yes does nothing",
+                 code[i], i * 4);
+            return;
+        }
+    gaddr thunk = hle::thunk_for_fn("lcs_quit_game", [](Cpu64&) {
+        LOGI("app: the game asked to quit");
+        log::flush();
+        if (g_quit) g_quit();
+    });
+    const u32 index = (thunk - layout::kThunkBase) / 8;
+    code[2] = 0xD4000001u | (index << 5);  // svc #index in place of the bl
+    LOGI("app: Quit Game closes the title");
+}
+
 void remove_online_menu_entries(const macho::Image& game) {
     constexpr u32 kScreen = 0x8cc, kHeader = 0x34, kEntry = 20, kEntries = (kScreen - kHeader) / kEntry;
     constexpr u32 kScreens = 72;
@@ -181,6 +206,32 @@ void remove_online_menu_entries(const macho::Image& game) {
         }
     }
     if (!removed) LOGW("app: offline: no online menu entry found in the menu table");
+
+    // Quit: the iOS release has no Quit entry (an iPhone app is not closed from inside), but its
+    // table keeps the "Quit?" screen (42, FEM_QT: No / Yes). The Android release has the entry last
+    // in the main menu and both pause menus, leading to that screen; the same entry is added here.
+    static const u32 kQuitMenus[] = {51, 52, 69};
+    for (u32 sc : kQuitMenus) {
+        u8* first = static_cast<u8*>(mem::g2h(table + sc * kScreen + kHeader));
+        u32 count = 0;
+        bool has = false;
+        while (count < kEntries) {
+            const u8* e = first + count * kEntry;
+            bool empty = true;
+            for (u32 i = 0; i < kEntry; ++i) empty = empty && e[i] == 0;
+            if (empty) break;
+            has = has || std::memcmp(e + 4, "FEM_QT", 7) == 0;
+            ++count;
+        }
+        if (has || count + 1 >= kEntries) continue;
+        u8* e = first + count * kEntry;
+        const u32 action = 2, slot = 0, target = 42;  // 2: go to the target screen
+        std::memcpy(e, &action, 4);
+        std::memcpy(e + 4, "FEM_QT\0\0", 8);
+        std::memcpy(e + 12, &slot, 4);
+        std::memcpy(e + 16, &target, 4);
+        LOGI("app: menu screen %u: Quit added", sc);
+    }
 }
 
 bool boot(const Config& cfg) {
@@ -259,6 +310,8 @@ bool boot(const Config& cfg) {
     }
     use_dualsense_glyphs(game);
     remove_online_menu_entries(game);
+    g_quit = cfg.quit;
+    quit_from_menu(game);
     if (cfg.skip_tap_to_continue) {
         g_tap_flag = gaddr(game.to_guest(0x10061715aull));
         g_tap_state = gaddr(game.to_guest(0x10061715cull));

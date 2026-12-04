@@ -9,6 +9,7 @@
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
 
+#include <algorithm>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -32,6 +33,8 @@ Api api{};
 namespace {
 std::string g_extensions;  // what the game is told the driver supports
 }
+float g_aniso = 16.0f, g_aniso_max = 1.0f;  // asked for; what the GPU allows
+void set_anisotropy(int level) { g_aniso = float(level); }
 
 bool load() {
     auto get_proc = [](const char* n) { return gfx::get_proc(n); };
@@ -67,6 +70,8 @@ bool load() {
         if (host_has(e)) ext << e << ' ';
     g_extensions = ext.str();
     if (!g_extensions.empty()) g_extensions.pop_back();
+    if (host_has("GL_EXT_texture_filter_anisotropic")) api.glGetFloatv(0x84FF, &g_aniso_max);  // MAX_TEXTURE_MAX_ANISOTROPY
+    LOGI("gl: anisotropic filtering %.0fx (the GPU allows %.0fx)", g_aniso > g_aniso_max ? g_aniso_max : (g_aniso < 1 ? 1.0f : g_aniso), g_aniso_max);
     LOGI("gl: advertised to the game: %s", g_extensions.c_str());
     return true;
 }
@@ -139,6 +144,33 @@ HLE(glShaderSource) {
 }
 
 HLE(glGetVertexAttribPointerv) { mem::write<u32>(A(c, 2), 0); }
+
+// Anisotropic filtering: the game's textures are mipmapped, filtered as the game asks, and
+// with anisotropic filtering added (the player's setting, 16x by default) wherever the game picks a
+// mipmapped minification filter. Sharper textures at a glancing angle (roads, walls, the ground
+// ahead); nothing else changes. 0 or 1 leaves the game's filtering exactly as it was.
+namespace {
+bool mipmapped(GLint f) { return f >= GL_NEAREST_MIPMAP_NEAREST && f <= GL_LINEAR_MIPMAP_LINEAR; }
+void add_anisotropy(GLenum target, GLenum pname, GLint value) {
+    if (pname != GL_TEXTURE_MIN_FILTER || gl::g_aniso <= 1.0f || gl::g_aniso_max <= 1.0f) return;
+    api.glTexParameterf(target, 0x84FE, mipmapped(value) ? std::min(gl::g_aniso, gl::g_aniso_max) : 1.0f);  // MAX_ANISOTROPY
+}
+}  // namespace
+
+HLE(glTexParameteri) {
+    GLenum target = A(c, 0), pname = A(c, 1);
+    GLint value = s32(A(c, 2));
+    if (pname == 0x84FE && gl::g_aniso > 1.0f) return;  // the player's setting stands
+    api.glTexParameteri(target, pname, value);
+    add_anisotropy(target, pname, value);
+}
+HLE(glTexParameterf) {
+    GLenum target = A(c, 0), pname = A(c, 1);
+    float value = F(c, 2);
+    if (pname == 0x84FE && gl::g_aniso > 1.0f) return;
+    api.glTexParameterf(target, pname, value);
+    add_anisotropy(target, pname, GLint(value));
+}
 
 // Compressed textures. The game's textures are ETC1 (its Textures_ETC sets); the console's GPU has
 // no ETC decoder, so ETC1 is decoded to RGB8 here, the same on every platform. The decode is
