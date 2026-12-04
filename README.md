@@ -145,8 +145,8 @@ pause button. `/data/lcs-ios/settings.txt` takes `glthread=0` (off; on by defaul
 `anisotropy=N` (default 16; 1: off), and `render_scale=F`, `msaa=N`, `smaa=1`, `cheats=0` and
 `profile=1` as in the Android build, and the same settings panel (Options and the touch pad;
 without the draw distance, which the iOS game does not have) (its 3D scene is drawn at the display's full resolution). The game's PVRTC textures
-are decoded on the CPU when they load, about three times faster than before and on four threads
-for large ones. The main and pause menus have a Quit tile, which closes the
+are decoded on the CPU when they load, with AVX2 for the common 4-bit format, and on four threads that
+stay up for images of 128x128 and larger. The main and pause menus have a Quit tile, which closes the
 title after the game's "Are you sure?".
 
 On the PC build (`gtalcs-ios-host`) the iOS game boots, is driven through its menus by the
