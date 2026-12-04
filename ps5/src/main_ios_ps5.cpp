@@ -12,6 +12,7 @@
 // /data/lcs-ios/settings.txt (optional), one key=value a line:
 //   glthread=0           Mesa's glthread off (on: the game's OpenGL calls go to a second thread)
 //   unsafe_fp=1          Dynarmic's unsafe FP optimisations (off by default: untested here)
+//   skip_tap=0           the title screen's "Tap To Continue" waits for Cross (on: it continues by itself)
 //   resolution=WxH       the display size asked for (default 1920x1080)
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/gfx.h"
@@ -196,9 +197,10 @@ int main() {
     auto flag = [&](const char* key, bool def) { return settings.count(key) ? settings[key] != "0" : def; };
     const bool glthread = flag("glthread", true);
     const bool unsafe_fp = flag("unsafe_fp", false);
+    const bool skip_tap = flag("skip_tap", true);
     int w = 1920, h = 1080;
     if (settings.count("resolution")) std::sscanf(settings["resolution"].c_str(), "%dx%d", &w, &h);
-    LOGI("settings: glthread=%d unsafe_fp=%d resolution=%dx%d", glthread, unsafe_fp, w, h);
+    LOGI("settings: glthread=%d unsafe_fp=%d skip_tap=%d resolution=%dx%d", glthread, unsafe_fp, skip_tap, w, h);
 
     if (!gfx::init(w, h)) stay("graphics did not start (see the lines above)");
     if (glthread) LOGI("gfx: glthread %s", gfx::enable_glthread() ? "on" : "not available");
@@ -209,6 +211,7 @@ int main() {
     cfg.height = gfx::height();
     cfg.scale = cfg.height >= 2160 ? 4.0 : 2.0;
     cfg.unsafe_fp = unsafe_fp;
+    cfg.skip_tap_to_continue = skip_tap;
     LOGI("display: %dx%d, scale %.0f", cfg.width, cfg.height, cfg.scale);
     if (!pad_open()) LOGW("pad: no controller yet (it is looked for again every second)");
 

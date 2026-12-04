@@ -69,6 +69,7 @@ int main(int argc, char** argv) {
         else if (a == "--trace") log::set_trace(true);
         else if (a == "--trace-frames") std::sscanf(next().c_str(), "%d-%d", &trace_first, &trace_last);
         else if (a == "--unsafe-fp") cfg.unsafe_fp = true;
+        else if (a == "--no-skip-tap") cfg.skip_tap_to_continue = false;  // "Tap To Continue" waits
         else {
             std::fprintf(stderr, "unknown option %s\n", a.c_str());
             return 2;

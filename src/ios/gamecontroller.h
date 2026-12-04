@@ -23,5 +23,7 @@ void init();
 // Any thread; the game reads it on its own (the main thread). The pause handler runs on the
 // main queue when menu goes down.
 void set_pad(const Pad& p);
+// A held down by the title itself (the controller shows as connected meanwhile), whatever the pad
+void force_a(bool down);
 
 }  // namespace lcs::ios::gamecontroller

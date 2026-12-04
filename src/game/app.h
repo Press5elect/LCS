@@ -17,6 +17,7 @@ struct Config {
     std::function<void()> quit;  // the game's Quit (the menu's): close the program; empty: ignored
     bool fast_poll = false;      // the main thread's short polling sleeps at 100 us (libc_misc.cpp)
     bool unsafe_fp = false;      // Dynarmic's unsafe floating-point optimisations (cpu::set_unsafe_fp)
+    bool skip_tap_to_continue = true;  // the title screen's "Tap To Continue" answered with a press of A
 };
 
 // The game's own gamepad numbering (what its Java side passed to onJoyButtonDown/Up after mapping

@@ -11,6 +11,7 @@
 #include "hle/gles.h"
 #include "hle/jni.h"
 
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -36,6 +37,14 @@ std::unique_ptr<ElfModule> g_game;
 gaddr g_draw = 0, g_pause = 0, g_resume = 0;
 gaddr g_btn_down = 0, g_btn_up = 0, g_axis = 0;
 Pad g_pad_sent;
+// "Tap To Continue": the title screen (the game's legal screen) shows the prompt with
+// renderedTapToContinue set and waits with legalScreenState 0 (then 1 while it leaves, 2 when
+// done). While it waits, the title presses A for the player: six frames down, then a second up
+// (the screen takes about half a second to react, and a press before it takes input is ignored),
+// again until the state moves on. Nothing is pressed once it has: the main menu sees no press.
+gaddr g_tap_flag = 0, g_tap_state = 0;
+int g_tap_frames = 0;  // the auto press's cycle: down while > 60
+bool g_tap_logged = false;
 std::function<void()> g_quit;
 
 gaddr entry(const char* name) {
@@ -260,6 +269,11 @@ bool boot(const Config& cfg) {
     hle::report_missing();
     go_offline();
     use_dualsense_glyphs();
+    if (cfg.skip_tap_to_continue) {
+        g_tap_flag = g_game->find("renderedTapToContinue");
+        g_tap_state = g_game->find("legalScreenState");
+        if (!g_tap_flag || !g_tap_state) LOGW("app: renderedTapToContinue not found: Tap To Continue stays");
+    }
 
     if (!gl::load()) return false;
     hle::egl_set_current_main();
@@ -313,7 +327,18 @@ void frame(float ms) {
     std::memcpy(&bits, &ms, 4);
     Cpu::current().call(g_draw, {jni::env(), jni::find_class(kJniLib), bits});
 }
-void set_pad(const Pad& pad) {
+void set_pad(const Pad& in) {
+    Pad pad = in;
+    if (g_tap_flag && g_tap_state) {
+        if (mem::read<u8>(g_tap_flag) && mem::read<u32>(g_tap_state) == 0) {
+            if (!g_tap_logged) LOGI("app: Tap To Continue: continuing for the player");
+            g_tap_logged = true;
+            if (g_tap_frames <= 0) g_tap_frames = 66;
+            if (g_tap_frames-- > 60) pad.buttons |= 1u << kA;
+        } else {
+            g_tap_frames = 0;
+        }
+    }
     // The Java side queued these on the GL thread before the next onDrawFrame; so does this.
     Cpu& c = Cpu::current();
     u32 env = jni::env(), cls = jni::find_class(kJniLib);

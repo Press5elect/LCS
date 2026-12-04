@@ -11,6 +11,7 @@
 //   glthread=0      Mesa's glthread off (on: the game's OpenGL calls go to a second thread)
 //   fast_poll=0     the main thread's 1 ms polling sleeps as the game asks (on: 100 us)
 //   unsafe_fp=0     Dynarmic's exact floating point (on: its unsafe FP optimisations)
+//   skip_tap=0      the title screen's "Tap To Continue" waits for the player (on: it continues by itself)
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/cpu.h"
 #include "core/gfx.h"
@@ -153,7 +154,8 @@ int main() {
     auto settings = read_settings(data + "/settings.txt");
     auto on = [&](const char* key) { return settings.count(key) ? settings[key] != "0" : true; };
     const bool glthread = on("glthread");
-    LOGI("settings: glthread=%d fast_poll=%d unsafe_fp=%d", glthread, on("fast_poll"), on("unsafe_fp"));
+    LOGI("settings: glthread=%d fast_poll=%d unsafe_fp=%d skip_tap=%d", glthread, on("fast_poll"), on("unsafe_fp"),
+         on("skip_tap"));
 
     if (!gfx::init(1920, 1080)) stay("graphics did not start (see the lines above)");
     if (glthread) LOGI("gfx: glthread %s", gfx::enable_glthread() ? "on" : "not available");
@@ -164,6 +166,7 @@ int main() {
     cfg.saves_dir = data + "/saves";
     cfg.fast_poll = on("fast_poll");
     cfg.unsafe_fp = on("unsafe_fp");
+    cfg.skip_tap_to_continue = on("skip_tap");
     cfg.width = gfx::width();
     cfg.height = gfx::height();
     // The game's Quit: the shell closes the title (never exit(): see platform.c)

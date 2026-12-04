@@ -15,6 +15,7 @@ struct Config {
     int width = 1920, height = 1080;
     double scale = 2.0;      // pixels per point the game is told (its interface scales with it)
     bool unsafe_fp = false;
+    bool skip_tap_to_continue = true;  // the title screen's "Tap To Continue" answered with a press of A
 };
 
 bool boot(const Config& cfg);  // on the render thread, with the GL context current

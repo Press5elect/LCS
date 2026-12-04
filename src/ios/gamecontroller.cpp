@@ -16,6 +16,7 @@ namespace {
 
 std::mutex g_lock;
 Pad g_pad;
+bool g_force_a = false, g_forced = false;  // g_forced: the controller stays connected once used
 id g_controller = 0, g_gamepad = 0, g_pause_handler = 0;
 
 // What an element object stands for
@@ -39,7 +40,7 @@ float value_of(int e) {
     auto pos = [](float v) { return v > 0 ? v : 0.0f; };
     auto neg = [](float v) { return v < 0 ? -v : 0.0f; };
     switch (e) {
-    case kA: return b(p.a);
+    case kA: return b(p.a || g_force_a);
     case kB: return b(p.b);
     case kX: return b(p.x);
     case kY: return b(p.y);
@@ -101,7 +102,7 @@ void init() {
         bool on;
         {
             std::lock_guard lk(g_lock);
-            on = g_pad.connected;
+            on = g_pad.connected || g_forced;
         }
         c.ret(on ? foundation::make_array({g_controller}) : foundation::make_array({}));
     });
@@ -153,6 +154,12 @@ void init() {
     method(el, "isAnalog", [](Cpu64& c) { int w = which(c.g(0)); c.ret(w == kL2 || w == kR2 || w >= kLUp); });
     method(el, "setValueChangedHandler:", [](Cpu64&) {});
     method(el, "setPressedChangedHandler:", [](Cpu64&) {});
+}
+
+void force_a(bool down) {
+    std::lock_guard lk(g_lock);
+    g_force_a = down;
+    g_forced = g_forced || down;
 }
 
 void set_pad(const Pad& p) {

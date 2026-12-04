@@ -14,6 +14,7 @@
 #include "ios/objc.h"
 #include "ios/uikit.h"
 
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -105,6 +106,10 @@ unsigned game_slide() {
 // string stays in place), and the title serves that PNG from memory: Press5elect's DualSense
 // glyphs (tools/make-glyphs.py), the same as the Android title's. Nothing is written to storage.
 #include "game/glyphs.inc"
+
+gaddr g_tap_flag = 0, g_tap_state = 0;
+int g_tap_frames = 0;
+bool g_tap_logged = false;
 
 void use_dualsense_glyphs(const macho::Image& game) {
     static const char kIcon[] = "hud_tut_controller_";
@@ -205,6 +210,10 @@ bool boot(const Config& cfg) {
         });
     }
     use_dualsense_glyphs(game);
+    if (cfg.skip_tap_to_continue) {
+        g_tap_flag = gaddr(game.to_guest(0x10061715aull));
+        g_tap_state = gaddr(game.to_guest(0x10061715cull));
+    }
     LOGI("app: the game's operator new at 0x%llx, delete at 0x%llx", (unsigned long long)ex("__Znwm"),
          (unsigned long long)ex("__ZdlPv"));
 
@@ -249,7 +258,24 @@ bool boot(const Config& cfg) {
     return true;
 }
 
+// "Tap To Continue": the title screen (the game's legal screen) draws the prompt and sets a flag
+// (file address 0x10061715a: renderedTapToContinue in the Android build, set the same way after
+// the same PrintString at 320, 336.88), then waits with its state (0x10061715c, legalScreenState)
+// at 0; 1 while it leaves, 2 when done. While it waits, the title presses A for the player: six
+// frames down, a second up, again until the state moves on (as the Android title does).
 void frame() {
+    if (g_tap_flag) {
+        bool down = false;
+        if (mem::read<u8>(g_tap_flag) && mem::read<u32>(g_tap_state) == 0) {
+            if (!g_tap_logged) LOGI("app: Tap To Continue: continuing for the player");
+            g_tap_logged = true;
+            if (g_tap_frames <= 0) g_tap_frames = 66;
+            down = g_tap_frames-- > 60;
+        } else {
+            g_tap_frames = 0;
+        }
+        gamecontroller::force_a(down);
+    }
     foundation::run_main_queue();
     uikit::glk_frame();
 }

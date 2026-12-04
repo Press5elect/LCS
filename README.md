@@ -60,14 +60,15 @@ boot log and waits: close it with the PS button.
 | Options | Start |
 | Touch pad (press) | Back |
 
-Optional settings go in `/data/lcs/settings.txt`, one `key=value` a line. All three speed-ups are
-on unless turned off there:
+Optional settings go in `/data/lcs/settings.txt`, one `key=value` a line. All four are on unless
+turned off there:
 
 | Setting | What turning it off does |
 | --- | --- |
 | `glthread=0` | Mesa's glthread off: the game's OpenGL calls run on the game's render thread instead of a second CPU thread. |
 | `fast_poll=0` | The render thread waits for the game's other threads with the 1 ms polling sleeps the game asks for, instead of 100 microsecond ones. |
 | `unsafe_fp=0` | The CPU emulation's exact floating point, instead of Dynarmic's faster unsafe floating-point optimisations. |
+| `skip_tap=0` | The title screen's "Tap To Continue" waits for Cross again. By default the title presses Cross for you there, so the game goes straight to the main menu. |
 
 The picture goes through OpenGL ES on Zink on RADV (Vulkan): the game's GLES calls are run by
 Mesa's OpenGL ES on Zink, which draws with RADV, the Vulkan driver linked into the title. The
@@ -89,7 +90,8 @@ log is `/data/lcs-ios/boot.log`.
 The DualSense is the game's extended gamepad (its own controller support): Cross, Circle, Square,
 Triangle are A, B, X, Y; L1, R1, L2, R2, the sticks and the D-pad are the same; Options is the
 pause button. `/data/lcs-ios/settings.txt` takes `glthread=0` (off; on by default),
-`unsafe_fp=1` (Dynarmic's unsafe FP; off by default, untested on the console) and
+`unsafe_fp=1` (Dynarmic's unsafe FP; off by default, untested on the console), `skip_tap=0`
+("Tap To Continue" waits for Cross again; by default the game goes straight to the main menu) and
 `resolution=WxH`.
 
 On the PC build (`gtalcs-ios-host`) the iOS game boots, is driven through its menus by the

@@ -63,6 +63,7 @@ int main(int argc, char** argv) {
         else if (a == "--glthread") glthread = true;
         else if (a == "--fast-poll") cfg.fast_poll = true;
         else if (a == "--unsafe-fp") cfg.unsafe_fp = true;
+        else if (a == "--no-skip-tap") cfg.skip_tap_to_continue = false;  // "Tap To Continue" waits
         else if (a == "--profile") profile = true;
         else if (a == "--step-ms") step_ms = std::strtof(next().c_str(), nullptr);
         else if (a == "--press") {
