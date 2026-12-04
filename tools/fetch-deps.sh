@@ -5,11 +5,16 @@
 # Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-# name, URL, revision: each was upstream's newest when last checked (2026-12-03).
+# name, URL, revision: each was upstream's newest when last checked (2026-12-04).
 deps=(
   "dynarmic https://github.com/azahar-emu/dynarmic a46601580d5512d324104f985b5f0209dc980ddc"
   "miniz https://github.com/richgel999/miniz 347653fb1b4dec254f71cebe3b6ca40fdaeab458"
-  "openal-soft https://github.com/kcat/openal-soft 68d41009ee16c4a87ac5f4b736df5fe2dee2cc29"
+  "openal-soft https://github.com/kcat/openal-soft 230f4c35a169ad5dea15b57c4cec83b220bcaf21"
+)
+# name, release tarball, its SHA-256: libraries released as tarballs only (mpg123's trunk is in
+# Subversion), the newest release when last checked (2026-12-04).
+tarballs=(
+  "mpg123 https://www.mpg123.de/download/mpg123-1.34.1.tar.bz2 e96ff1978a60511fa2e23c06bcd056d81f57e2a11de7d3dcbbaca71975fcb0ad"
 )
 check=false
 [[ ${1:-} == --check ]] && check=true
@@ -35,5 +40,27 @@ for d in "${deps[@]}"; do
         echo "  $name: applied ${patch##*/}"
     done
     echo "  $name at $(git -C "$dir" rev-parse --short=12 HEAD)"
+done
+for t in "${tarballs[@]}"; do
+    read -r name url sum <<<"$t"
+    file=${url##*/}
+    if $check; then
+        newest=$(curl -sSfL "${url%/*}/" | grep -o "$name-[0-9][0-9.]*\.tar\.bz2" | sort -uV | tail -1)
+        if [[ $newest == "$file" ]]; then echo "  current $name ${file%.tar.bz2}"
+        else echo "  behind  $name pinned ${file%.tar.bz2}, upstream ${newest%.tar.bz2}"; stale=1; fi
+        continue
+    fi
+    dir=$root/vendor/$name
+    if [[ ! -f $dir/.sha256 || $(<"$dir/.sha256") != "$sum" ]]; then
+        tmp=$(mktemp -d)
+        curl -sSfL -o "$tmp/$file" "$url"
+        echo "$sum  $tmp/$file" | sha256sum -c --quiet - || { echo "$name: checksum mismatch" >&2; rm -rf "$tmp"; exit 1; }
+        rm -rf "$dir"
+        mkdir -p "$dir"
+        tar -xjf "$tmp/$file" -C "$dir" --strip-components=1
+        rm -rf "$tmp"
+        printf '%s\n' "$sum" > "$dir/.sha256"
+    fi
+    echo "  $name ${file%.tar.bz2}"
 done
 exit $stale

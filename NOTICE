@@ -41,6 +41,7 @@ own licences, which are kept as they are; the terms above do not apply to them:
   Dynarmic (azahar-emu/dynarmic)   0BSD; its bundled externals (fmt, mcl, robin-map, xbyak,
                                    zycore, zydis) under their own licences
   OpenAL Soft (kcat/openal-soft)   LGPL-2.0-or-later
+  libmpg123 (mpg123.de)            LGPL-2.1-or-later (the iOS title's MP3 decoding)
   miniz (richgel999/miniz)         MIT
 
 SMAA (src/gfx/smaa/, from iryoku/smaa at 71c806a: the shader and its lookup textures) is the work of

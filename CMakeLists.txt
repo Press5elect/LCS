@@ -39,6 +39,14 @@ foreach(be PIPEWIRE PULSEAUDIO ALSA OSS SOLARIS SNDIO JACK PORTAUDIO OBOE OPENSL
 endforeach()
 add_subdirectory(${VENDOR}/openal-soft openal-soft EXCLUDE_FROM_ALL)
 
+# ---- libmpg123: static, the library only (the iOS build's MP3 decoding, src/ios/mpg123_64.cpp) --------
+set(BUILD_LIBOUT123 OFF CACHE BOOL "" FORCE)
+set(BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(NETWORK OFF CACHE BOOL "" FORCE)
+set(NO_FEATURE_REPORT ON CACHE BOOL "" FORCE)
+add_subdirectory(${VENDOR}/mpg123/ports/cmake mpg123 EXCLUDE_FROM_ALL)
+target_include_directories(libmpg123 INTERFACE $<BUILD_INTERFACE:${VENDOR}/mpg123/src/include>)  # mpg123.h, fmt123.h
+
 # ---- the loader and the HLE ---------------------------------------------------------------------------
 add_library(lcs_core STATIC
   src/core/log.cpp
@@ -116,6 +124,7 @@ set(LCS_IOS_SOURCES
   src/core/options.cpp
   src/hle/gl_fbstatus.cpp
   src/ios/openal64.cpp
+  src/ios/mpg123_64.cpp
   src/ios/gamecontroller.cpp
   src/hle/etc1.cpp
   src/ios/app_ios.cpp
@@ -124,7 +133,7 @@ set(LCS_IOS_SOURCES
 )
 add_executable(gtalcs-ios-host ${LCS_IOS_SOURCES} src/ios/host/main_ios_host.cpp src/host/audio_host.cpp)
 target_include_directories(gtalcs-ios-host PRIVATE src)
-target_link_libraries(gtalcs-ios-host PRIVATE lcs_core miniz OpenAL::OpenAL pthread)
+target_link_libraries(gtalcs-ios-host PRIVATE lcs_core miniz OpenAL::OpenAL libmpg123 pthread)
 target_compile_definitions(gtalcs-ios-host PRIVATE AL_LIBTYPE_STATIC)
 if(LCS_GFX STREQUAL "ps5gl")
   target_sources(gtalcs-ios-host PRIVATE src/gfx/gfx_ps5gl.cpp)

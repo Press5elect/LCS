@@ -121,6 +121,24 @@ def stage(app, vulkan, mesa_dir):
         artifacts=["eboot.bin"], texts="licenses/openal-soft/",
         source=dict(remote=remote, revision=rev, dirty=False, patches="ps5/patches/openal-soft/")))
 
+    # libmpg123: the iOS title's MP3 decoding (src/ios/mpg123_64.cpp), from the release tarball
+    # tools/fetch-deps.sh checks against its SHA-256
+    param = app / "sce_sys/param.json"
+    if param.exists() and json.loads(param.read_text()).get("titleId") == "PPSA99253":
+        mp = ROOT / "vendor/mpg123"
+        copy(mp / "COPYING", out / "mpg123/COPYING")
+        copy(mp / "AUTHORS", out / "mpg123/AUTHORS")
+        stamp = (mp / ".sha256").read_text().split()[0] if (mp / ".sha256").exists() else "(unverified)"
+        version = re.search(r"^PACKAGE_VERSION='([^']+)'", (mp / "configure").read_text(), re.M)
+        version = version.group(1) if version else "unknown"
+        parts.append(dict(
+            id="mpg123", name="libmpg123, the game's MP3 decoding (iOS title)",
+            licence="LGPL-2.1-or-later (conveyed here under the GPL-3.0-or-later the title is under)",
+            copyright=["Copyright (c) 1995-2020 by Michael Hipp and others (the mpg123 project; AUTHORS)"],
+            artifacts=["eboot.bin"], texts="licenses/mpg123/",
+            source=dict(remote=f"https://www.mpg123.de/download/mpg123-{version}.tar.bz2",
+                        revision=f"{version}, SHA-256 {stamp}", dirty=False)))
+
     mz = ROOT / "vendor/miniz"
     copy(mz / "LICENSE", out / "miniz/LICENSE")
     rev, _, remote = revision(mz)

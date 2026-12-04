@@ -125,6 +125,8 @@ A second title, `PPSA99253`, runs the iOS release of the game (version 2.4.152)
 instead: its arm64 executable on Dynarmic's A64 JIT, with libSystem, libc++, the Objective-C
 runtime, Foundation, UIKit, GLKit, OpenGL ES 2, OpenAL and GameController answered by the loader
 (`src/ios/`). It installs beside the Android title; neither touches the other's files.
+The game's MP3 decoding (its bundled libmpg123) is answered by a native libmpg123 1.34.1 linked into
+the title (`src/ios/mpg123_64.cpp`), so the game's ARM copy of it never runs.
 
 Put the game's IPA, from your own copy, in **one** of `/data/lcs-ios/` or `lcs-ios/` on a USB drive
 (`/mnt/usb0/lcs-ios/`, `/mnt/usb1/lcs-ios/`, `/mnt/ext0/lcs-ios/`). The first start unpacks the
@@ -168,13 +170,14 @@ ps5/tools/make-release-zip.sh vX.Y.Z   # dist/PS5_GTALCS-vX.Y.Z.zip and dist/SHA
 ```
 
 The pins: PS5_Mesa in `ps5/tools/build-mesa.sh`, the payload SDK in `ps5/tools/setup-sdk.sh`,
-Dynarmic, OpenAL Soft and miniz in `tools/fetch-deps.sh`. The changes each needs for the console
+Dynarmic, OpenAL Soft, miniz and libmpg123 (a release tarball, checked against its SHA-256) in
+`tools/fetch-deps.sh`. The changes each needs for the console
 are in `ps5/patches/<name>/`.
 
 ## Building the PC test build
 
 ```bash
-tools/fetch-deps.sh                      # Dynarmic, OpenAL Soft and miniz at their pins
+tools/fetch-deps.sh                      # Dynarmic, OpenAL Soft, miniz and libmpg123 at their pins
 cmake -S . -B build/host -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 ninja -C build/host
 build/host/gtalcs-host --apk GTALCS.apk --obb <folder with main.*.obb and patch.*.obb> \

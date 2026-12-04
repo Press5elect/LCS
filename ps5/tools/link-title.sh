@@ -139,6 +139,7 @@ printf '==> %s: %s (eboot.bin %s bytes)\n' "$title_id" "$app" "$(stat -c %s "$ap
     for dep in dynarmic openal-soft miniz; do
         echo "$dep: $(git -C "$root/vendor/$dep" rev-parse HEAD 2>/dev/null)$([[ -d $ps5/patches/$dep ]] && echo " (+ ps5/patches/$dep)")"
     done
+    [[ -f $root/vendor/mpg123/.sha256 ]] && echo "mpg123: release tarball, SHA-256 $(cut -d' ' -f1 "$root/vendor/mpg123/.sha256")"
 } > "$app/BUILD.txt"
 # The notices beside eboot.bin: LEGAL.txt and licenses/, each part with its revision
 python3 "$ps5/tools/stage-notices.py" "$app" "$vulkan" "$mesa"

@@ -48,6 +48,14 @@ endforeach()
 set(ALSOFT_REQUIRE_SSE ON CACHE BOOL "" FORCE)
 add_subdirectory(${VENDOR}/openal-soft openal-soft EXCLUDE_FROM_ALL)
 
+# ---- libmpg123: static, the library only (the iOS build's MP3 decoding, src/ios/mpg123_64.cpp) --------
+set(BUILD_LIBOUT123 OFF CACHE BOOL "" FORCE)
+set(BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(NETWORK OFF CACHE BOOL "" FORCE)
+set(NO_FEATURE_REPORT ON CACHE BOOL "" FORCE)
+add_subdirectory(${VENDOR}/mpg123/ports/cmake mpg123 EXCLUDE_FROM_ALL)
+target_include_directories(libmpg123 INTERFACE $<BUILD_INTERFACE:${VENDOR}/mpg123/src/include>)  # mpg123.h, fmt123.h
+
 # ---- the title -------------------------------------------------------------------------------------
 add_executable(eboot
   ${ROOT}/src/core/log.cpp
@@ -108,6 +116,7 @@ add_executable(eboot_ios
   ${ROOT}/src/core/options.cpp
   ${ROOT}/src/hle/gl_fbstatus.cpp
   ${ROOT}/src/ios/openal64.cpp
+  ${ROOT}/src/ios/mpg123_64.cpp
   ${ROOT}/src/ios/gamecontroller.cpp
   ${ROOT}/src/hle/etc1.cpp
   ${ROOT}/src/ios/app_ios.cpp
@@ -121,7 +130,7 @@ add_executable(eboot_ios
 )
 target_include_directories(eboot_ios PRIVATE ${ROOT}/src src ${LCS_MESA}/include ${PS5_PAYLOAD_SDK}/target/include)
 target_compile_definitions(eboot_ios PRIVATE AL_LIBTYPE_STATIC "LCS_VERSION=\"${LCS_VERSION}\"")
-target_link_libraries(eboot_ios PRIVATE dynarmic miniz OpenAL::OpenAL)
+target_link_libraries(eboot_ios PRIVATE dynarmic miniz OpenAL::OpenAL libmpg123)
 set_target_properties(eboot_ios PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/link-title.sh)
 
 # One title link at a time: PS5_Vulkan's recipe writes its maps into its own build folder.
