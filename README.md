@@ -77,7 +77,10 @@ mipmapped textures (`anisotropy=1`: off). The boot log reports the frame times e
 (minimum, average, maximum, and how many frames ran late), and names each frame that took more than
 two frames' time with the texture decoding and file reading done in it (in the iOS build also the
 time the game spent in its calls to the system and OpenGL, and the longest of those calls; a call
-that runs game code in turn, such as a sort with the game's comparison, counts that code too). At
+that runs game code in turn, such as a sort with the game's comparison, counts that code too, and
+the main thread's CPU time in the frame). `profile=2` in the iOS build also samples every frame
+that runs past 25 ms, a thousand times a second, and writes the samples once, at Quit Game, to
+`/data/lcs-ios/frame-samples.txt`, for finding which code a long frame ran. At
 start it says how Zink builds its pipelines on the console (optimal keys, pipeline libraries,
 shader objects, the disk cache).
 

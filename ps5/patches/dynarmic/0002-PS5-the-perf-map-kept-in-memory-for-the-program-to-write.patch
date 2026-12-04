@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Press5elect <press5elect@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 18:00:00 +0000
+Subject: [PATCH] PS5: the perf map kept in memory, for the program to write
+
+On the console no perf reads a map file, and a line per compiled block would
+be many small writes to the console's drive. With dynarmic_perf_map_enable the
+blocks are kept in memory; dynarmic_perf_map_each hands them to the program,
+which writes them once, where it chooses.
+---
+diff --git a/src/dynarmic/backend/x64/perf_map.cpp b/src/dynarmic/backend/x64/perf_map.cpp
+index 88691dbf..e6386f1d 100644
+--- a/src/dynarmic/backend/x64/perf_map.cpp
++++ b/src/dynarmic/backend/x64/perf_map.cpp
+@@ -79,6 +79,59 @@ void PerfMapClear() {
+ 
+ }  // namespace Dynarmic::Backend::X64
+ 
++#elif defined(__PROSPERO__)
++
++// The PS5 has no perf to read a map file, and a line written per block would be many small writes
++// to the console's drive: the blocks are kept in memory, once a program turns this on, and the
++// program writes them out where and when it chooses (dynarmic_perf_map_each).
++#    include <atomic>
++#    include <mutex>
++#    include <vector>
++
++namespace Dynarmic::Backend::X64 {
++
++namespace {
++struct Entry {
++    const void* start;
++    std::size_t size;
++    std::string name;
++};
++std::mutex mutex;
++std::vector<Entry> entries;
++std::atomic<bool> enabled{false};
++}  // anonymous namespace
++
++namespace detail {
++void PerfMapRegister(const void* start, const void* end, std::string_view friendly_name) {
++    if (start == end || !enabled.load(std::memory_order_relaxed)) {
++        return;
++    }
++    std::lock_guard guard{mutex};
++    entries.push_back({start, static_cast<std::size_t>(static_cast<const char*>(end) - static_cast<const char*>(start)),
++                       std::string(friendly_name)});
++}
++}  // namespace detail
++
++void PerfMapClear() {
++    std::lock_guard guard{mutex};
++    entries.clear();
++}
++
++}  // namespace Dynarmic::Backend::X64
++
++extern "C" void dynarmic_perf_map_enable(bool on) {
++    Dynarmic::Backend::X64::enabled.store(on);
++}
++
++// Calls fn for each block compiled since the map was turned on (or last cleared)
++extern "C" void dynarmic_perf_map_each(void (*fn)(const void* start, std::size_t size, const char* name, void* user),
++                                       void* user) {
++    std::lock_guard guard{Dynarmic::Backend::X64::mutex};
++    for (const auto& e : Dynarmic::Backend::X64::entries) {
++        fn(e.start, e.size, e.name.c_str(), user);
++    }
++}
++
+ #else
+ 
+ namespace Dynarmic::Backend::X64 {
+-- 
+2.43.0

@@ -24,6 +24,7 @@
 //                        cheats page)
 //   smaa=1               SMAA (preset high) on the finished frame (default 0: off; untested on a console)
 //   profile=1            every 600 frames, where each thread's frame time goes (the game's code, each import)
+//   profile=2            the same, and long frames sampled to <data>/frame-samples.txt at quit (frame_probe.h)
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/gfx.h"
 #include "core/options.h"
@@ -39,6 +40,7 @@
 #include "ios/gles64.h"
 #include "pacer.h"
 #include "core/stream_stats.h"
+#include "frame_probe.h"
 #include "platform.h"
 
 #include <ps5platform/fp.h>
@@ -197,6 +199,8 @@ int main() {
     auto num = [&](const char* key, int def) { return settings.count(key) ? std::atoi(settings[key].c_str()) : def; };
     const int fps = num("fps", -1), anisotropy = num("anisotropy", 16), msaa = num("msaa", 0), smaa = num("smaa", 0);  // fps -1: what the game asks for
     const bool profile = flag("profile", false);
+    const bool probe = num("profile", 0) == 2;  // profile=2: also sample the long frames (frame_probe.h)
+    if (probe) frame_probe::start();
     const float render_scale = settings.count("render_scale") ? std::strtof(settings["render_scale"].c_str(), nullptr) : 1.0f;
     int w = 1920, h = 1080;
     if (settings.count("resolution")) std::sscanf(settings["resolution"].c_str(), "%dx%d", &w, &h);
@@ -251,7 +255,8 @@ int main() {
     cfg.cheats = flag("cheats", true);
     cfg.render_scale = render_scale;
     // Quit Game, Yes: the shell closes the title (never exit(): see platform.c)
-    cfg.quit = [] {
+    cfg.quit = [data] {
+        frame_probe::write(data + "/frame-samples.txt");
         log::flush();
         catchReturnFromMain(0);
     };
@@ -290,7 +295,16 @@ int main() {
     }
     FramePacer pacer;
     SlowFrames slow;
-    slow.detail = [](bool describe) { return ios::cpu64::take_frame_imports(describe); };
+    double frame_cpu_ms = 0;  // the main thread's CPU time in the game's part of the frame (-1: unknown)
+    slow.detail = [&frame_cpu_ms](bool describe) {
+        std::string s = ios::cpu64::take_frame_imports(describe);
+        if (describe && frame_cpu_ms >= 0) {
+            char b[64];
+            std::snprintf(b, sizeof b, ", main thread CPU %.1f ms", frame_cpu_ms);
+            s += b;
+        }
+        return s;
+    };
     auto t0 = std::chrono::steady_clock::now();
     auto last_flush = t0;
     for (int f = 1;; ++f) {
@@ -298,12 +312,20 @@ int main() {
         pacer.set_fps(want < 0 ? ios::app::preferred_fps() : want);
         pacer.wait();
         slow.begin();
+        const double cpu0 = frame_probe::thread_cpu_ms();
+        const auto game_t0 = std::chrono::steady_clock::now();
+        if (probe) frame_probe::frame_begin(f);
         pad p{};
         pad_poll(&p);
         s_frame.store(f);
         ios::gamecontroller::set_pad(through_options(p));
         ios::app::frame();
         slow.game_done();
+        const double cpu1 = frame_probe::thread_cpu_ms();
+        frame_cpu_ms = cpu0 >= 0 && cpu1 >= 0 ? cpu1 - cpu0 : -1;
+        if (probe)
+            frame_probe::frame_end(f, std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - game_t0).count(),
+                                   float(frame_cpu_ms));
         gfx::present();
         slow.end(f, pacer.period_ms());
         auto now = std::chrono::steady_clock::now();
