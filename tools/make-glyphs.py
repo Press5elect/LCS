@@ -22,11 +22,11 @@ S = 256  # glyph height
 
 # The sheet's cells, in reading order (row, column), as the artwork has them
 SHEET = "tools/glyphs/dualsense-buttons.png"
-COLS = [(25, 267), (304, 544), (583, 824), (860, 1103), (1139, 1380)]
-ROWS = [(26, 273), (290, 546), (567, 815), (835, 1084)]
+COLS = [(22, 269), (302, 547), (581, 826), (860, 1104), (1135, 1382)]
+ROWS = [(25, 274), (288, 541), (565, 813), (833, 1081)]
 CELL = {
-    "cross_blue": (0, 0), "cross_pink": (0, 1), "circle": (0, 2), "circle_2": (0, 3), "touchpad": (0, 4),
-    "dpad_1": (1, 0), "dpad_2": (1, 1), "dpad_3": (1, 2), "dpad_4": (1, 3), "l1": (1, 4),
+    "cross_blue": (0, 0), "cross_blue_2": (0, 1), "circle": (0, 2), "circle_2": (0, 3), "touchpad": (0, 4),
+    "dpad_down": (1, 0), "dpad_left": (1, 1), "dpad_right": (1, 2), "dpad_up": (1, 3), "l1": (1, 4),
     "l2": (2, 0), "l3": (2, 1), "r1": (2, 2), "r2": (2, 3), "r3": (2, 4),
     "options": (3, 0), "square_blue": (3, 1), "square_pink": (3, 2), "triangle_green": (3, 3),
     "triangle_cyan": (3, 4),
@@ -35,13 +35,13 @@ CELL = {
 # The games' names (Touchscreen::Initialize, GetSpriteForString) -> the button that replaces each.
 # Cross is the games' A, Circle B, Square X, Triangle Y, OPTIONS Start, the touch pad Back. Of the
 # sheet's two colourings of the face buttons, the PlayStation ones: a blue Cross, a pink Square, a
-# green Triangle.
+# green Triangle. Each D-pad direction is the d-pad drawn with that direction lit.
 GLYPHS = {
     "AButton": "cross_blue", "BButton": "circle", "XButton": "square_pink", "YButton": "triangle_green",
     "AButtonLarge": "cross_blue", "BButtonLarge": "circle", "XButtonLarge": "square_pink",
     "YButtonLarge": "triangle_green",
     "L1": "l1", "L2": "l2", "R1": "r1", "R2": "r2", "LeftStick": "l3", "RightStick": "r3",
-    "DUp": "dpad_1", "DDown": "dpad_2", "DLeft": "dpad_3", "DRight": "dpad_4",
+    "DUp": "dpad_up", "DDown": "dpad_down", "DLeft": "dpad_left", "DRight": "dpad_right",
     "Start": "options", "Back": "touchpad",
 }
 
