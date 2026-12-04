@@ -99,9 +99,9 @@ resolution, the cheats entry, glthread and the performance log take effect at th
 panel shows those in amber).
 
 The pause menu has a Cheats entry, after Resume. It opens the game's own cheats page, which the
-release keeps but no menu leads to: Invincibility, three weapon sets, armour, wanted level up and
-down, fast and slow time, four kinds of weather, fast weather, a slow clock, and one more the game
-names itself. Choosing a cheat runs it and returns to the game.
+release keeps but no menu leads to (its tile has the game's sunglasses icon): Invincibility, three
+weapon sets, Drive On Water, Armour, wanted level up and clear, fast and slow time, four kinds of
+weather, and a fast or slow clock. Choosing a cheat runs it and returns to the game.
 
 The game's GL calls run on Mesa's glthread, beside the game's own thread. The title answers the
 few questions the game and the title's own GL layer ask of GL (which buffer is bound at each draw,
