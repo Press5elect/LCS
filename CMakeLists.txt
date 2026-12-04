@@ -109,6 +109,8 @@ set(LCS_IOS_SOURCES
   src/ios/gamecontroller.cpp
   src/hle/etc1.cpp
   src/ios/app_ios.cpp
+  src/ios/ipa.cpp
+  src/core/status_screen.cpp
 )
 add_executable(gtalcs-ios-host ${LCS_IOS_SOURCES} src/ios/host/main_ios_host.cpp src/host/audio_host.cpp)
 target_include_directories(gtalcs-ios-host PRIVATE src)

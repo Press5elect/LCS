@@ -1,5 +1,7 @@
 // PS5_GTALCS - the iOS build's PC test program: runs the game off screen, writes the boot log and
 // screenshots.
+//   gtalcs-ios-host --ipa <file.ipa> --data <dir> [--shot-every N]: unpacks the IPA into <dir> with the
+//     status screen (a screenshot every N screen updates), then stops
 //   gtalcs-ios-host --bundle <Payload/lcs.app> --data <dir> [--frames N] [--fps N] [--press BUTTON:FIRST-LAST]... [--shot-every N] [--trace]
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/gfx.h"
@@ -8,6 +10,8 @@
 #include "ios/app_ios.h"
 #include "ios/cpu64.h"
 #include "ios/gamecontroller.h"
+#include "ios/ipa.h"
+#include "core/status_screen.h"
 
 #include <miniz.h>
 
@@ -46,11 +50,13 @@ int main(int argc, char** argv) {
     int trace_first = 0, trace_last = -1;  // --trace-frames FIRST-LAST: the import trace for those frames only
     std::vector<unsigned long long> peeks;
     struct Press { std::string button; int first, last; };
+    std::string ipa_file;
     std::vector<Press> presses;  // scripted controller input (testing)  // the game's file addresses (0x1xxxxxxxx) to print at the end
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         auto next = [&] { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
         if (a == "--bundle") cfg.bundle_dir = next();
+        else if (a == "--ipa") ipa_file = next();
         else if (a == "--data") data = next();
         else if (a == "--frames") frames = std::atoi(next().c_str());
         else if (a == "--shot-every") shot_every = std::atoi(next().c_str());
@@ -80,6 +86,18 @@ int main(int argc, char** argv) {
     log::open((data + "/boot.log").c_str());
     LOGI("PS5_GTALCS iOS host build, %dx%d", cfg.width, cfg.height);
     if (!gfx::init(cfg.width, cfg.height)) return 1;
+    if (!ipa_file.empty()) {  // the console title's first start: unpacking with the status screen
+        int updates = 0;
+        bool ok = ios::ipa::unpack(ipa_file, data, [&](const ios::ipa::Progress& p) {
+            status::show("UNPACKING THE GAME", ios::ipa::fraction(p), ios::ipa::describe(p));
+            if (shot_every && ++updates % shot_every == 0)
+                screenshot(data + "/shots/unpack" + std::to_string(updates) + ".png");
+        });
+        status::show(ok ? "STARTING" : "CANNOT START", -1, {ok ? "LOADING THE GAME" : "THE IPA DID NOT UNPACK"});
+        screenshot(data + "/shots/unpack-end.png");
+        log::close();
+        return ok ? 0 : 1;
+    }
     if (!ios::app::boot(cfg)) {
         LOGE("host: boot failed");
         log::close();

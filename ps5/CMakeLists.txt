@@ -101,6 +101,8 @@ add_executable(eboot_ios
   ${ROOT}/src/ios/gamecontroller.cpp
   ${ROOT}/src/hle/etc1.cpp
   ${ROOT}/src/ios/app_ios.cpp
+  ${ROOT}/src/ios/ipa.cpp
+  ${ROOT}/src/core/status_screen.cpp
   ${ROOT}/src/gfx/gfx_ps5gl.cpp
   src/main_ios_ps5.cpp
   src/audio_ps5.cpp

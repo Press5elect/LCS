@@ -83,8 +83,10 @@ runtime, Foundation, UIKit, GLKit, OpenGL ES 2, OpenAL and GameController answer
 
 Put the game's IPA, from your own copy, in **one** of `/data/lcs-ios/` or `lcs-ios/` on a USB drive
 (`/mnt/usb0/lcs-ios/`, `/mnt/usb1/lcs-ios/`, `/mnt/ext0/lcs-ios/`). The first start unpacks the
-IPA's `Payload/lcs.app` beside it (on a USB drive, onto that drive); the unpacked `lcs.app` folder
-can also be copied there directly. Saves and settings are kept in `/data/lcs-ios/home/`, the boot
+IPA's `Payload/lcs.app` beside it (on a USB drive, onto that drive), with its progress on the screen
+(per cent, MB, files, time left; about 1.9 GB). An interrupted unpack carries on where it stopped at
+the next start. The unpacked `lcs.app` folder can also be copied there directly. Without an IPA, or
+if it cannot be unpacked, the title says so on the screen. Saves and settings are kept in `/data/lcs-ios/home/`, the boot
 log is `/data/lcs-ios/boot.log`.
 
 The DualSense is the game's extended gamepad (its own controller support): Cross, Circle, Square,

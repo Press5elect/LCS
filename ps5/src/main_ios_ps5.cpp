@@ -17,14 +17,14 @@
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/gfx.h"
 #include "core/log.h"
+#include "core/status_screen.h"
 #include "ios/app_ios.h"
 #include "ios/cpu64.h"
 #include "ios/gamecontroller.h"
+#include "ios/ipa.h"
 #include "platform.h"
 
 #include <ps5platform/fp.h>
-
-#include <miniz.h>
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -37,6 +37,7 @@
 #include <map>
 #include <string>
 #include <thread>
+#include <vector>
 
 extern "C" void catchReturnFromMain(int status);
 
@@ -84,41 +85,6 @@ void make_dirs(const std::string& path) {
         if (i == path.size() || path[i] == '/') mkdir(path.substr(0, i).c_str(), 0777);
 }
 
-// Unpacks the IPA's Payload/ into dir/Payload/ (the app only: nothing else of the IPA is needed).
-bool unpack_ipa(const std::string& ipa, const std::string& dir) {
-    mz_zip_archive zip{};
-    if (!mz_zip_reader_init_file(&zip, ipa.c_str(), 0)) {
-        LOGE("ipa: %s is not a readable ZIP", ipa.c_str());
-        return false;
-    }
-    const mz_uint n = mz_zip_reader_get_num_files(&zip);
-    LOGI("ipa: unpacking %s (%u entries) into %s/Payload", ipa.c_str(), n, dir.c_str());
-    log::flush();
-    size_t files = 0, bytes = 0;
-    bool ok = true;
-    for (mz_uint i = 0; i < n && ok; ++i) {
-        mz_zip_archive_file_stat st;
-        if (!mz_zip_reader_file_stat(&zip, i, &st)) continue;
-        std::string name = st.m_filename;
-        if (name.rfind("Payload/", 0) != 0 || name.find("..") != std::string::npos) continue;
-        std::string out = dir + "/" + name;
-        if (st.m_is_directory) {
-            make_dirs(out);
-            continue;
-        }
-        make_dirs(out.substr(0, out.rfind('/')));
-        if (!mz_zip_reader_extract_to_file(&zip, i, out.c_str(), 0)) {
-            LOGE("ipa: %s did not unpack", name.c_str());
-            ok = false;
-        }
-        ++files;
-        bytes += size_t(st.m_uncomp_size);
-    }
-    mz_zip_reader_end(&zip);
-    LOGI("ipa: %zu files, %zu MB", files, bytes >> 20);
-    return ok;
-}
-
 ios::gamecontroller::Pad to_game(const pad& p) {
     ios::gamecontroller::Pad g;
     g.connected = true;
@@ -160,10 +126,16 @@ std::map<std::string, std::string> read_settings(const std::string& path) {
     return out;
 }
 
-[[noreturn]] void stay(const char* why) {
+bool g_screen = false;  // graphics are up: messages go on the screen too
+
+// Stops here with the reason in the log and, once graphics are up, on the screen
+[[noreturn]] void stay(const char* why, const std::vector<std::string>& screen = {}) {
     LOGE("%s", why);
     log::flush();
-    for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+    for (;;) {
+        if (g_screen) status::show("CANNOT START", -1, screen.empty() ? std::vector<std::string>{"SEE /DATA/LCS-IOS/BOOT.LOG"} : screen);
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
 }
 
 }  // namespace
@@ -177,22 +149,7 @@ int main() {
     log::open((data + "/boot.log").c_str());
     LOGI("PS5_GTALCS iOS %s: the iOS app on Dynarmic A64, OpenGL ES on Zink on RADV", LCS_VERSION);
 
-    const char* roots[] = {"/data/lcs-ios", "/mnt/usb0/lcs-ios", "/mnt/usb1/lcs-ios", "/mnt/ext0/lcs-ios"};
-    std::string bundle;
-    for (const char* r : roots) {
-        if (!is_dir(r)) continue;
-        bundle = find_bundle(r);
-        if (bundle.empty()) {
-            std::string ipa = find_ipa(r);
-            if (!ipa.empty() && unpack_ipa(ipa, r)) bundle = find_bundle(r);
-        }
-        if (!bundle.empty()) break;
-    }
-    if (bundle.empty())
-        stay("no app found: put the game's IPA (or the lcs.app folder from its Payload/) in /data/lcs-ios/ "
-             "(or lcs-ios/ on a USB drive)");
-    LOGI("files: app bundle %s", bundle.c_str());
-
+    // Graphics first, so the search for the app and the IPA's unpacking are shown on the screen
     auto settings = read_settings(data + "/settings.txt");
     auto flag = [&](const char* key, bool def) { return settings.count(key) ? settings[key] != "0" : def; };
     const bool glthread = flag("glthread", true);
@@ -204,6 +161,36 @@ int main() {
 
     if (!gfx::init(w, h)) stay("graphics did not start (see the lines above)");
     if (glthread) LOGI("gfx: glthread %s", gfx::enable_glthread() ? "on" : "not available");
+    g_screen = true;
+    status::show("STARTING", -1, {"LOOKING FOR THE GAME"});
+
+    const char* roots[] = {"/data/lcs-ios", "/mnt/usb0/lcs-ios", "/mnt/usb1/lcs-ios", "/mnt/ext0/lcs-ios"};
+    std::string bundle;
+    for (const char* r : roots) {
+        if (!is_dir(r)) continue;
+        bundle = find_bundle(r);
+        if (bundle.empty()) {
+            std::string ipa = find_ipa(r);
+            if (ipa.empty()) continue;
+            const std::string title = "UNPACKING THE GAME";
+            status::show(title, 0, {"OPENING " + ipa.substr(ipa.rfind('/') + 1)});
+            bool ok = ios::ipa::unpack(ipa, r, [&](const ios::ipa::Progress& p) {
+                status::show(title, ios::ipa::fraction(p), ios::ipa::describe(p));
+            });
+            if (!ok)
+                stay("ipa: the IPA did not unpack (see the lines above)",
+                     {"THE IPA DID NOT UNPACK", ipa, "IS THE DRIVE FULL? SEE /DATA/LCS-IOS/BOOT.LOG"});
+            bundle = find_bundle(r);
+        }
+        if (!bundle.empty()) break;
+    }
+    if (bundle.empty())
+        stay("no app found: put the game's IPA (or the lcs.app folder from its Payload/) in /data/lcs-ios/ "
+             "(or lcs-ios/ on a USB drive)",
+             {"NO GAME FOUND", "PUT YOUR IPA IN /DATA/LCS-IOS/", "OR IN LCS-IOS/ ON A USB DRIVE", "THEN START THE TITLE AGAIN"});
+    LOGI("files: app bundle %s", bundle.c_str());
+    status::show("STARTING", -1, {"LOADING THE GAME"});
+
     ios::app::Config cfg;
     cfg.bundle_dir = bundle;
     cfg.home_dir = data + "/home";
