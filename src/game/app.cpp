@@ -11,6 +11,7 @@
 #include "hle/gles.h"
 #include "hle/jni.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -46,6 +47,12 @@ gaddr g_tap_flag = 0, g_tap_state = 0;
 int g_tap_frames = 0;  // the auto press's cycle: down while > 60
 bool g_tap_logged = false;
 std::function<void()> g_quit;
+// Detail (see use_console_detail): the game's display preferences, and the once-only reset of
+// display settings an earlier build saved at the Low detail it then chose.
+gaddr g_detail = 0, g_draw_dist = 0, g_reflections = 0, g_shadows = 0, g_perf_index = 0, g_legal_state = 0;
+float g_force_draw_distance = 0;
+std::string g_files_dir;
+bool g_detail_checked = false;
 
 gaddr entry(const char* name) {
     gaddr a = g_game->find(name);
@@ -240,6 +247,76 @@ void go_offline() {
     remove_online_menu_entries();
 }
 
+// ---- Detail --------------------------------------------------------------------------------------
+// The Android game picks its detail from the phone it runs on. The activity passes the CPU's top
+// clock to setDeviceInfo, and SetDevicePerfIndex turns it into a device class (over 2.5 GHz
+// AndroidVeryHigh, over 2.0 AndroidHigh, over 1.49 AndroidMid, else AndroidLow). The class sets
+// the display defaults (RestoreDisplayDefaults): graphics detail, reflections, dynamic shadows.
+// The detail level then sets the draw distance (0.5 / 0.75 / 1.0), the LOD distance scale (2 /
+// 2.5 / 3), how many peds and vehicles are drawn, and the 3D scene's resolution.
+//
+// Without setDeviceInfo the game saw a 0 MHz phone: AndroidLow, Low detail, half the draw distance,
+// and the scene at a quarter of the screen's resolution. The console's 3.5 GHz is passed instead.
+//
+// The scene's resolution: GetOffscreenResScale(width, height) caps the scene at 1920 pixels wide
+// (for 3840x2160 a scale of 0.5), then multiplies by 0.5 / 0.75 / 1.0 for the detail level. It is
+// replaced by the title's render scale: the display's full resolution, or more (supersampling).
+void use_console_detail(const Config& cfg) {
+    static float s_scale = 1.0f;
+    s_scale = cfg.render_scale > 0.1f ? cfg.render_scale : 1.0f;
+    if (g_game->hook("_Z20GetOffscreenResScaleff", [](Cpu& c) { c.retf(s_scale); }))
+        LOGI("app: the 3D scene at %.2fx the display's resolution (the game's own cap: 1920 pixels wide)", s_scale);
+    else
+        LOGW("app: GetOffscreenResScale not found: the scene keeps the game's resolution");
+    g_detail = g_game->find("_ZN12CMenuManager20m_PrefsGraphicsDetailE");
+    g_draw_dist = g_game->find("_ZN12CMenuManager19m_PrefsDrawDistanceE");
+    g_reflections = g_game->find("_ZN12CMenuManager18m_PrefsReflectionsE");
+    g_shadows = g_game->find("_ZN12CMenuManager21m_PrefsDynamicShadowsE");
+    g_perf_index = g_game->find("g_AndroidPerfIndex");
+    g_legal_state = g_game->find("legalScreenState");
+    g_force_draw_distance = cfg.draw_distance;
+    g_files_dir = cfg.files_dir;
+}
+
+void log_detail(const char* when) {
+    if (!g_detail || !g_draw_dist) return;
+    static const char* const kClass[] = {"AndroidLow", "AndroidMid", "AndroidHigh", "AndroidVeryHigh"};
+    static const char* const kLevel[] = {"Low", "Medium", "High"};
+    const u32 pi = g_perf_index ? mem::read<u32>(g_perf_index) : 99, lv = mem::read<u32>(g_detail);
+    float dd;
+    u32 bits = mem::read<u32>(g_draw_dist);
+    std::memcpy(&dd, &bits, 4);
+    LOGI("app: detail %s: device class %s, graphics detail %s, draw distance %.2f, reflections %d, dynamic shadows %d",
+         when, pi < 4 ? kClass[pi] : "?", lv < 3 ? kLevel[lv] : "?", dd, g_reflections ? mem::read<u8>(g_reflections) : -1,
+         g_shadows ? mem::read<u8>(g_shadows) : -1);
+}
+
+// Once the game has loaded its settings (the title screen is done): a settings file an earlier
+// build saved holds the Low detail that build chose by mistake. Once, the display settings go back
+// to the defaults for this device class (what Restore Defaults on the display page does), and are
+// saved; a marker file in the game's files folder records it. The player's own choices after that
+// are kept.
+void check_detail_once() {
+    if (g_detail_checked || !g_legal_state || mem::read<u32>(g_legal_state) != 2) return;
+    g_detail_checked = true;
+    log_detail("loaded");
+    const std::string marker = g_files_dir + "/lcs-display-defaults-1";
+    std::error_code ec;
+    if (!std::filesystem::exists(marker, ec)) {
+        gaddr restore = g_game->find("_Z22RestoreDisplayDefaultsv"), save = g_game->find("_ZN12CMenuManager12SaveSettingsEv"),
+              menu = g_game->find("FrontEndMenuManager");
+        if (restore && save && menu) {
+            Cpu::current().call(restore, {});
+            Cpu::current().call(save, {menu});
+            if (std::FILE* f = std::fopen(marker.c_str(), "w")) {
+                std::fputs("The display settings were reset once to this device's defaults.\n", f);
+                std::fclose(f);
+            }
+            log_detail("reset once to the defaults");
+        }
+    }
+}
+
 }  // namespace
 
 bool boot(const Config& cfg) {
@@ -269,6 +346,7 @@ bool boot(const Config& cfg) {
     hle::report_missing();
     go_offline();
     use_dualsense_glyphs();
+    use_console_detail(cfg);
     if (cfg.skip_tap_to_continue) {
         g_tap_flag = g_game->find("renderedTapToContinue");
         g_tap_state = g_game->find("legalScreenState");
@@ -306,6 +384,10 @@ bool boot(const Config& cfg) {
     call_jni("Java_com_rockstargames_gtalcs_GTAJNIlib_setPrivateFilesDir", {jni::new_string(fs::kPrivateFiles)});
     call_jni("Java_com_rockstargames_gtalcs_GTAJNIlib_setOSVersion", {19});
     call_jni("Java_com_rockstargames_gtalcs_GTAJNIlib_setHasVibrator", {0});
+    // The activity's device report: the CPU's top clock (kHz), then three
+    // device names (none of the device families the game knows)
+    call_jni("Java_com_rockstargames_gtalcs_GTAJNIlib_setDeviceInfo",
+             {cfg.cpu_max_khz, jni::new_string("PlayStation 5"), jni::new_string("Sony"), jni::new_string("PS5")});
     call_jni("Java_com_rockstargames_gtalcs_GTAJNIlib_viewOnInit", {});
     call_jni("Java_com_rockstargames_gtalcs_GTAJNIlib_setDisplaySize", {u32(cfg.width), u32(cfg.height)});
     call_jni("Java_com_rockstargames_gtalcs_GTAJNIlib_viewOnResume", {});
@@ -325,7 +407,13 @@ bool boot(const Config& cfg) {
 void frame(float ms) {
     u32 bits;
     std::memcpy(&bits, &ms, 4);
+    if (g_force_draw_distance > 0 && g_draw_dist) {
+        u32 dd;
+        std::memcpy(&dd, &g_force_draw_distance, 4);
+        mem::write<u32>(g_draw_dist, dd);
+    }
     Cpu::current().call(g_draw, {jni::env(), jni::find_class(kJniLib), bits});
+    check_detail_once();
 }
 void set_pad(const Pad& in) {
     Pad pad = in;

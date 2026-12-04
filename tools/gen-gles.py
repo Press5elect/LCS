@@ -21,6 +21,9 @@ SPECIAL = {
     "glCompressedTexImage2D",    # ETC1 is decoded before upload
     "glTexParameteri",           # anisotropic filtering added to mipmapped textures
     "glTexParameterf",           # same
+    # framebuffers and renderbuffers: followed for MSAA (gl_msaa.h)
+    "glBindFramebuffer", "glBindRenderbuffer", "glFramebufferTexture2D", "glFramebufferRenderbuffer",
+    "glRenderbufferStorage", "glDeleteFramebuffers", "glDeleteRenderbuffers",
 }
 
 FLOAT_TYPES = {"GLfloat", "GLclampf"}
@@ -32,6 +35,8 @@ SPECIAL64 = {
     "glGetString", "glVertexAttribPointer", "glDrawElements", "glShaderSource",
     "glGetVertexAttribPointerv", "glCompressedTexImage2D", "glCompressedTexSubImage2D", "glBufferData", "glBufferSubData",
     "glDeleteBuffers", "glTexParameteri", "glTexParameterf",
+    "glBindFramebuffer", "glBindRenderbuffer", "glFramebufferTexture2D", "glFramebufferRenderbuffer",
+    "glRenderbufferStorage", "glDeleteFramebuffers", "glDeleteRenderbuffers",
 }
 
 

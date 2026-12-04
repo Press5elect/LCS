@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "ios/cpu64.h"
 
+#include <x86intrin.h>
+
 #include "core/log.h"
 
 #include <dynarmic/interface/A64/a64.h>
@@ -189,6 +191,7 @@ namespace {
 thread_local Cpu64* t_cpu = nullptr;
 std::mutex g_all_lock;
 std::vector<Cpu64*> g_all;
+std::atomic<bool> g_profiling{false};
 }  // namespace
 
 Cpu64& Cpu64::current() {
@@ -201,6 +204,7 @@ Cpu64& Cpu64::current() {
 }
 
 Cpu64::Cpu64() {
+    import_cycles.reset(new std::atomic<u64>[kThunks]());
     errno_addr = mem::heap_calloc(1, 16);
     // Darwin's TSD: TPIDRRO_EL0 points at the slots; slot 0 is the thread itself.
     tsd = mem::heap_calloc(1, 1024 * 8);
@@ -472,7 +476,15 @@ void dispatch(u32 index, Cpu64& cpu) {
              (unsigned long long)cpu.x(1), (unsigned long long)cpu.x(2), (unsigned long long)cpu.x(3),
              (unsigned long long)cpu.lr());
         cpu.in_hle.store(true, std::memory_order_relaxed);
-        e->fn(cpu);
+        if (g_profiling) {
+            const u64 t0 = __rdtsc();
+            e->fn(cpu);
+            const u64 dt = __rdtsc() - t0;
+            cpu.hle_cycles.fetch_add(dt, std::memory_order_relaxed);
+            cpu.import_cycles[index].fetch_add(dt, std::memory_order_relaxed);
+        } else {
+            e->fn(cpu);
+        }
         cpu.in_hle.store(false, std::memory_order_relaxed);
         return;
     }
@@ -529,6 +541,52 @@ void report_threads() {
         LOGI("thread %-6s id %-4llu %s %s, %llu imports called", c->name.c_str(), (unsigned long long)c->thread_id,
              c->in_hle ? "blocked in" : "running guest code, last called", n.c_str(),
              (unsigned long long)c->hle_calls.load());
+    }
+}
+
+void set_profiling(bool on) { g_profiling = on; }
+
+void report_profile(int frames, int top) {
+    // TSC cycles per millisecond, from the time since the last report
+    using clock = std::chrono::steady_clock;
+    static clock::time_point s_t = clock::now();
+    static u64 s_tsc = __rdtsc();
+    const auto now = clock::now();
+    const u64 tsc = __rdtsc();
+    const double ms = std::chrono::duration<double, std::milli>(now - s_t).count();
+    if (ms <= 0 || frames <= 0) return;
+    const double per_ms = double(tsc - s_tsc) / ms;
+    s_t = now;
+    s_tsc = tsc;
+    const double frame_ms = ms / frames;
+    std::vector<Cpu64*> all;
+    {
+        std::lock_guard lk(g_all_lock);
+        all = g_all;
+    }
+    for (Cpu64* c : all) {
+        const u64 total = c->hle_cycles.load();
+        const double imports = double(total - c->reported_cycles) / per_ms / frames;
+        c->reported_cycles = total;
+        std::vector<std::pair<u64, u32>> rows;
+        for (u32 i = 1; i < kThunks; ++i)
+            if (u64 cy = c->import_cycles[i].exchange(0, std::memory_order_relaxed)) rows.push_back({cy, i});
+        if (rows.empty()) continue;  // a thread that called nothing in this stretch
+        std::sort(rows.rbegin(), rows.rend());
+        std::string list;
+        for (int i = 0; i < top && i < int(rows.size()); ++i) {
+            std::string name;
+            {
+                std::lock_guard lk(g_table_lock);
+                Entry* e = g_entry_at[rows[i].second].load(std::memory_order_acquire);
+                name = e ? e->name : "?";
+            }
+            char buf[128];
+            std::snprintf(buf, sizeof buf, "%s%s %.2f", i ? ", " : "", name.c_str(), double(rows[i].first) / per_ms / frames);
+            list += buf;
+        }
+        LOGI("profile %-6s: a frame (%.2f ms): game code %.2f ms, imports %.2f ms (%s)", c->name.c_str(), frame_ms,
+             std::max(0.0, frame_ms - imports), imports, list.c_str());
     }
 }
 

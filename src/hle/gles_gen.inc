@@ -293,8 +293,6 @@ HLE(glActiveTexture) { api.glActiveTexture(static_cast<GLenum>(A(c, 0))); }
 HLE(glAttachShader) { api.glAttachShader(static_cast<GLuint>(A(c, 0)), static_cast<GLuint>(A(c, 1))); }
 HLE(glBindAttribLocation) { api.glBindAttribLocation(static_cast<GLuint>(A(c, 0)), static_cast<GLuint>(A(c, 1)), reinterpret_cast<const GLchar *>(mem::g2h(A(c, 2)))); }
 HLE(glBindBuffer) { api.glBindBuffer(static_cast<GLenum>(A(c, 0)), static_cast<GLuint>(A(c, 1))); }
-HLE(glBindFramebuffer) { api.glBindFramebuffer(static_cast<GLenum>(A(c, 0)), static_cast<GLuint>(A(c, 1))); }
-HLE(glBindRenderbuffer) { api.glBindRenderbuffer(static_cast<GLenum>(A(c, 0)), static_cast<GLuint>(A(c, 1))); }
 HLE(glBindTexture) { api.glBindTexture(static_cast<GLenum>(A(c, 0)), static_cast<GLuint>(A(c, 1))); }
 HLE(glBlendColor) { api.glBlendColor(F(c, 0), F(c, 1), F(c, 2), F(c, 3)); }
 HLE(glBlendEquation) { api.glBlendEquation(static_cast<GLenum>(A(c, 0))); }
@@ -317,9 +315,7 @@ HLE(glCreateProgram) { c.ret(u32(api.glCreateProgram())); }
 HLE(glCreateShader) { c.ret(u32(api.glCreateShader(static_cast<GLenum>(A(c, 0))))); }
 HLE(glCullFace) { api.glCullFace(static_cast<GLenum>(A(c, 0))); }
 HLE(glDeleteBuffers) { api.glDeleteBuffers(static_cast<GLsizei>(s32(A(c, 0))), reinterpret_cast<const GLuint *>(mem::g2h(A(c, 1)))); }
-HLE(glDeleteFramebuffers) { api.glDeleteFramebuffers(static_cast<GLsizei>(s32(A(c, 0))), reinterpret_cast<const GLuint *>(mem::g2h(A(c, 1)))); }
 HLE(glDeleteProgram) { api.glDeleteProgram(static_cast<GLuint>(A(c, 0))); }
-HLE(glDeleteRenderbuffers) { api.glDeleteRenderbuffers(static_cast<GLsizei>(s32(A(c, 0))), reinterpret_cast<const GLuint *>(mem::g2h(A(c, 1)))); }
 HLE(glDeleteShader) { api.glDeleteShader(static_cast<GLuint>(A(c, 0))); }
 HLE(glDeleteTextures) { api.glDeleteTextures(static_cast<GLsizei>(s32(A(c, 0))), reinterpret_cast<const GLuint *>(mem::g2h(A(c, 1)))); }
 HLE(glDepthFunc) { api.glDepthFunc(static_cast<GLenum>(A(c, 0))); }
@@ -333,8 +329,6 @@ HLE(glEnable) { api.glEnable(static_cast<GLenum>(A(c, 0))); }
 HLE(glEnableVertexAttribArray) { api.glEnableVertexAttribArray(static_cast<GLuint>(A(c, 0))); }
 HLE(glFinish) { api.glFinish(); }
 HLE(glFlush) { api.glFlush(); }
-HLE(glFramebufferRenderbuffer) { api.glFramebufferRenderbuffer(static_cast<GLenum>(A(c, 0)), static_cast<GLenum>(A(c, 1)), static_cast<GLenum>(A(c, 2)), static_cast<GLuint>(A(c, 3))); }
-HLE(glFramebufferTexture2D) { api.glFramebufferTexture2D(static_cast<GLenum>(A(c, 0)), static_cast<GLenum>(A(c, 1)), static_cast<GLenum>(A(c, 2)), static_cast<GLuint>(A(c, 3)), static_cast<GLint>(s32(A(c, 4)))); }
 HLE(glFrontFace) { api.glFrontFace(static_cast<GLenum>(A(c, 0))); }
 HLE(glGenBuffers) { api.glGenBuffers(static_cast<GLsizei>(s32(A(c, 0))), reinterpret_cast<GLuint *>(mem::g2h(A(c, 1)))); }
 HLE(glGenerateMipmap) { api.glGenerateMipmap(static_cast<GLenum>(A(c, 0))); }
@@ -379,7 +373,6 @@ HLE(glPixelStorei) { api.glPixelStorei(static_cast<GLenum>(A(c, 0)), static_cast
 HLE(glPolygonOffset) { api.glPolygonOffset(F(c, 0), F(c, 1)); }
 HLE(glReadPixels) { api.glReadPixels(static_cast<GLint>(s32(A(c, 0))), static_cast<GLint>(s32(A(c, 1))), static_cast<GLsizei>(s32(A(c, 2))), static_cast<GLsizei>(s32(A(c, 3))), static_cast<GLenum>(A(c, 4)), static_cast<GLenum>(A(c, 5)), reinterpret_cast<void *>(mem::g2h(A(c, 6)))); }
 HLE(glReleaseShaderCompiler) { api.glReleaseShaderCompiler(); }
-HLE(glRenderbufferStorage) { api.glRenderbufferStorage(static_cast<GLenum>(A(c, 0)), static_cast<GLenum>(A(c, 1)), static_cast<GLsizei>(s32(A(c, 2))), static_cast<GLsizei>(s32(A(c, 3)))); }
 HLE(glSampleCoverage) { api.glSampleCoverage(F(c, 0), static_cast<GLboolean>(A(c, 1))); }
 HLE(glScissor) { api.glScissor(static_cast<GLint>(s32(A(c, 0))), static_cast<GLint>(s32(A(c, 1))), static_cast<GLsizei>(s32(A(c, 2))), static_cast<GLsizei>(s32(A(c, 3)))); }
 HLE(glShaderBinary) { api.glShaderBinary(static_cast<GLsizei>(s32(A(c, 0))), reinterpret_cast<const GLuint *>(mem::g2h(A(c, 1))), static_cast<GLenum>(A(c, 2)), reinterpret_cast<const void *>(mem::g2h(A(c, 3))), static_cast<GLsizei>(s32(A(c, 4)))); }
@@ -429,8 +422,6 @@ HLE(_glActiveTexture) { api.glActiveTexture(static_cast<GLenum>(u32(c.x(0)))); }
 HLE(_glAttachShader) { api.glAttachShader(static_cast<GLuint>(u32(c.x(0))), static_cast<GLuint>(u32(c.x(1)))); }
 HLE(_glBindAttribLocation) { api.glBindAttribLocation(static_cast<GLuint>(u32(c.x(0))), static_cast<GLuint>(u32(c.x(1))), reinterpret_cast<const GLchar *>(mem::g2h(to_g(c.x(2))))); }
 HLE(_glBindBuffer) { api.glBindBuffer(static_cast<GLenum>(u32(c.x(0))), static_cast<GLuint>(u32(c.x(1)))); }
-HLE(_glBindFramebuffer) { api.glBindFramebuffer(static_cast<GLenum>(u32(c.x(0))), static_cast<GLuint>(u32(c.x(1)))); }
-HLE(_glBindRenderbuffer) { api.glBindRenderbuffer(static_cast<GLenum>(u32(c.x(0))), static_cast<GLuint>(u32(c.x(1)))); }
 HLE(_glBindTexture) { api.glBindTexture(static_cast<GLenum>(u32(c.x(0))), static_cast<GLuint>(u32(c.x(1)))); }
 HLE(_glBlendColor) { api.glBlendColor(c.s(0), c.s(1), c.s(2), c.s(3)); }
 HLE(_glBlendEquation) { api.glBlendEquation(static_cast<GLenum>(u32(c.x(0)))); }
@@ -449,9 +440,7 @@ HLE(_glCopyTexSubImage2D) { api.glCopyTexSubImage2D(static_cast<GLenum>(u32(c.x(
 HLE(_glCreateProgram) { c.ret(u64(u32(api.glCreateProgram()))); }
 HLE(_glCreateShader) { c.ret(u64(u32(api.glCreateShader(static_cast<GLenum>(u32(c.x(0))))))); }
 HLE(_glCullFace) { api.glCullFace(static_cast<GLenum>(u32(c.x(0)))); }
-HLE(_glDeleteFramebuffers) { api.glDeleteFramebuffers(static_cast<GLsizei>(s32(u32(c.x(0)))), reinterpret_cast<const GLuint *>(mem::g2h(to_g(c.x(1))))); }
 HLE(_glDeleteProgram) { api.glDeleteProgram(static_cast<GLuint>(u32(c.x(0)))); }
-HLE(_glDeleteRenderbuffers) { api.glDeleteRenderbuffers(static_cast<GLsizei>(s32(u32(c.x(0)))), reinterpret_cast<const GLuint *>(mem::g2h(to_g(c.x(1))))); }
 HLE(_glDeleteShader) { api.glDeleteShader(static_cast<GLuint>(u32(c.x(0)))); }
 HLE(_glDeleteTextures) { api.glDeleteTextures(static_cast<GLsizei>(s32(u32(c.x(0)))), reinterpret_cast<const GLuint *>(mem::g2h(to_g(c.x(1))))); }
 HLE(_glDepthFunc) { api.glDepthFunc(static_cast<GLenum>(u32(c.x(0)))); }
@@ -465,8 +454,6 @@ HLE(_glEnable) { api.glEnable(static_cast<GLenum>(u32(c.x(0)))); }
 HLE(_glEnableVertexAttribArray) { api.glEnableVertexAttribArray(static_cast<GLuint>(u32(c.x(0)))); }
 HLE(_glFinish) { api.glFinish(); }
 HLE(_glFlush) { api.glFlush(); }
-HLE(_glFramebufferRenderbuffer) { api.glFramebufferRenderbuffer(static_cast<GLenum>(u32(c.x(0))), static_cast<GLenum>(u32(c.x(1))), static_cast<GLenum>(u32(c.x(2))), static_cast<GLuint>(u32(c.x(3)))); }
-HLE(_glFramebufferTexture2D) { api.glFramebufferTexture2D(static_cast<GLenum>(u32(c.x(0))), static_cast<GLenum>(u32(c.x(1))), static_cast<GLenum>(u32(c.x(2))), static_cast<GLuint>(u32(c.x(3))), static_cast<GLint>(s32(u32(c.x(4))))); }
 HLE(_glFrontFace) { api.glFrontFace(static_cast<GLenum>(u32(c.x(0)))); }
 HLE(_glGenBuffers) { api.glGenBuffers(static_cast<GLsizei>(s32(u32(c.x(0)))), reinterpret_cast<GLuint *>(mem::g2h(to_g(c.x(1))))); }
 HLE(_glGenerateMipmap) { api.glGenerateMipmap(static_cast<GLenum>(u32(c.x(0)))); }
@@ -511,7 +498,6 @@ HLE(_glPixelStorei) { api.glPixelStorei(static_cast<GLenum>(u32(c.x(0))), static
 HLE(_glPolygonOffset) { api.glPolygonOffset(c.s(0), c.s(1)); }
 HLE(_glReadPixels) { api.glReadPixels(static_cast<GLint>(s32(u32(c.x(0)))), static_cast<GLint>(s32(u32(c.x(1)))), static_cast<GLsizei>(s32(u32(c.x(2)))), static_cast<GLsizei>(s32(u32(c.x(3)))), static_cast<GLenum>(u32(c.x(4))), static_cast<GLenum>(u32(c.x(5))), reinterpret_cast<void *>(mem::g2h(to_g(c.x(6))))); }
 HLE(_glReleaseShaderCompiler) { api.glReleaseShaderCompiler(); }
-HLE(_glRenderbufferStorage) { api.glRenderbufferStorage(static_cast<GLenum>(u32(c.x(0))), static_cast<GLenum>(u32(c.x(1))), static_cast<GLsizei>(s32(u32(c.x(2)))), static_cast<GLsizei>(s32(u32(c.x(3))))); }
 HLE(_glSampleCoverage) { api.glSampleCoverage(c.s(0), static_cast<GLboolean>(u32(c.x(0)))); }
 HLE(_glScissor) { api.glScissor(static_cast<GLint>(s32(u32(c.x(0)))), static_cast<GLint>(s32(u32(c.x(1)))), static_cast<GLsizei>(s32(u32(c.x(2)))), static_cast<GLsizei>(s32(u32(c.x(3))))); }
 HLE(_glShaderBinary) { api.glShaderBinary(static_cast<GLsizei>(s32(u32(c.x(0)))), reinterpret_cast<const GLuint *>(mem::g2h(to_g(c.x(1)))), static_cast<GLenum>(u32(c.x(2))), reinterpret_cast<const void *>(mem::g2h(to_g(c.x(3)))), static_cast<GLsizei>(s32(u32(c.x(4))))); }

@@ -5,7 +5,9 @@
 //   gtalcs-ios-host --bundle <Payload/lcs.app> --data <dir> [--frames N] [--fps N] [--press BUTTON:FIRST-LAST]... [--shot-every N] [--trace]
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/gfx.h"
+#include "hle/gl_msaa.h"
 #include "core/log.h"
+#include "core/stream_stats.h"
 #include "core/memory.h"
 #include "ios/app_ios.h"
 #include "ios/cpu64.h"
@@ -45,7 +47,7 @@ void screenshot(const std::string& path) {
 int main(int argc, char** argv) {
     ios::app::Config cfg;
     std::string data = "./lcs-ios-data";
-    int frames = 600, shot_every = 0;
+    int frames = 600, shot_every = 0, msaa = 0;
     int pace_fps = 0;
     int trace_first = 0, trace_last = -1;  // --trace-frames FIRST-LAST: the import trace for those frames only
     std::vector<unsigned long long> peeks;
@@ -75,6 +77,9 @@ int main(int argc, char** argv) {
         else if (a == "--trace") log::set_trace(true);
         else if (a == "--trace-frames") std::sscanf(next().c_str(), "%d-%d", &trace_first, &trace_last);
         else if (a == "--unsafe-fp") cfg.unsafe_fp = true;
+        else if (a == "--profile") ios::cpu64::set_profiling(true);
+        else if (a == "--msaa") msaa = std::atoi(next().c_str());
+        else if (a == "--render-scale") cfg.render_scale = std::strtof(next().c_str(), nullptr);
         else if (a == "--no-skip-tap") cfg.skip_tap_to_continue = false;  // "Tap To Continue" waits
         else {
             std::fprintf(stderr, "unknown option %s\n", a.c_str());
@@ -86,6 +91,7 @@ int main(int argc, char** argv) {
     log::open((data + "/boot.log").c_str());
     LOGI("PS5_GTALCS iOS host build, %dx%d", cfg.width, cfg.height);
     if (!gfx::init(cfg.width, cfg.height)) return 1;
+    gl_msaa::request(msaa, gfx::width(), gfx::height());
     if (!ipa_file.empty()) {  // the console title's first start: unpacking with the status screen
         int updates = 0;
         bool ok = ios::ipa::unpack(ipa_file, data, [&](const ios::ipa::Progress& p) {
@@ -153,6 +159,10 @@ int main(int argc, char** argv) {
         if (f % 60 == 0) {
             double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             LOGI("host: %d frames, %.1f fps average", f, f / s);
+        }
+        if (f % 600 == 0) {
+            LOGI("host: %d frames: %s", f, stream_stats::report().c_str());
+            ios::cpu64::report_profile(600);
         }
     }
     ios::cpu64::report_threads();

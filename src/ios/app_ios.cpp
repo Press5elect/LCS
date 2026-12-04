@@ -167,6 +167,43 @@ void quit_from_menu(const macho::Image& game) {
     LOGI("app: Quit Game closes the title");
 }
 
+// The 3D scene's resolution. The game draws its scene into its own buffer at a share of the
+// screen's resolution, from GetOffscreenResScale(width, height): at most 1920 pixels wide (for
+// the console's 3840x2160, 0.5), times the share for its detail level (DebugTweak's
+// Perf.GraphicOptions.OffscreenResScale.Low/Medium/High), and at least 720 lines. A second
+// function says whether that share differs from 1 (outside 0.99 to 1.01). Both are replaced by
+// the title's render scale: 1 is the screen's full resolution, 2 supersamples. The code is
+// checked first: any other version keeps the game's own resolution.
+float g_render_scale = 1.0f;
+
+void use_render_scale(const macho::Image& game, float scale) {
+    struct Fn { u64 at; u32 expect[4]; };
+    static const Fn kScale = {0x1000e98bcull, {0x1e390008u, 0x1e2e1000u, 0x1e2e1002u, 0x711e051fu}};
+    static const Fn kScaled = {0x1000e998cull, {0xb0001b08u, 0x91105108u, 0xbd400100u, 0x5e21d800u}};
+    u32* a = static_cast<u32*>(mem::g2h(gaddr(game.to_guest(kScale.at))));
+    u32* b = static_cast<u32*>(mem::g2h(gaddr(game.to_guest(kScaled.at))));
+    for (int i = 0; i < 4; ++i)
+        if (a[i] != kScale.expect[i] || b[i] != kScaled.expect[i]) {
+            LOGW("app: the scene's resolution functions are not where this version has them; the game's own resolution stays");
+            return;
+        }
+    g_render_scale = scale > 0.1f ? scale : 1.0f;
+    auto svc = [](gaddr thunk) { return 0xD4000001u | (u32((thunk - layout::kThunkBase) / 8) << 5); };
+    constexpr u32 kRet = 0xD65F03C0u;
+    a[0] = svc(hle::thunk_for_fn("lcs_offscreen_res_scale", [](Cpu64& c) { c.retf(g_render_scale); }));
+    a[1] = kRet;
+    b[0] = svc(hle::thunk_for_fn("lcs_offscreen_res_scaled", [](Cpu64& c) {
+        c.ret(g_render_scale < 0.99f || g_render_scale > 1.01f ? 1 : 0);
+    }));
+    b[1] = kRet;
+    LOGI("app: the 3D scene at %.2fx the screen's resolution (the game's own cap: 1920 pixels wide)", g_render_scale);
+}
+
+// The game's graphics detail level (0 Low, 1 Medium, 2 High; it reads it beside the scene's
+// resolution), logged when it changes
+gaddr g_detail = 0;
+u32 g_detail_seen = ~0u;
+
 void remove_online_menu_entries(const macho::Image& game) {
     constexpr u32 kScreen = 0x8cc, kHeader = 0x34, kEntry = 20, kEntries = (kScreen - kHeader) / kEntry;
     constexpr u32 kScreens = 72;
@@ -312,6 +349,8 @@ bool boot(const Config& cfg) {
     remove_online_menu_entries(game);
     g_quit = cfg.quit;
     quit_from_menu(game);
+    use_render_scale(game, cfg.render_scale);
+    g_detail = gaddr(game.to_guest(0x100397390ull));
     if (cfg.skip_tap_to_continue) {
         g_tap_flag = gaddr(game.to_guest(0x10061715aull));
         g_tap_state = gaddr(game.to_guest(0x10061715cull));
@@ -380,6 +419,11 @@ void frame() {
     }
     foundation::run_main_queue();
     uikit::glk_frame();
+    if (g_detail && mem::read<u32>(g_detail) != g_detail_seen) {
+        g_detail_seen = mem::read<u32>(g_detail);
+        static const char* const kLevel[] = {"Low", "Medium", "High"};
+        LOGI("app: graphics detail %s", g_detail_seen < 3 ? kLevel[g_detail_seen] : "?");
+    }
 }
 
 }  // namespace lcs::ios::app

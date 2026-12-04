@@ -17,8 +17,13 @@
 //   fps=N                frames a second (default: what the game asks for, 60; 0: unpaced, as fast as the
 //                        display allows)
 //   anisotropy=N         anisotropic texture filtering, 1 to 16 (default 16; 0 or 1: the game's own filtering)
+//   render_scale=F       the 3D scene's resolution as a share of the display's (default 1: full; 2: supersampled)
+//   msaa=N               multisample anti-aliasing on the 3D scene, 2, 4 or 8 samples (default 0: off;
+//                        untested on a console)
+//   profile=1            every 600 frames, where each thread's frame time goes (the game's code, each import)
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/gfx.h"
+#include "hle/gl_msaa.h"
 #include "core/log.h"
 #include "core/status_screen.h"
 #include "ios/app_ios.h"
@@ -27,6 +32,7 @@
 #include "ios/ipa.h"
 #include "ios/gles64.h"
 #include "pacer.h"
+#include "core/stream_stats.h"
 #include "platform.h"
 
 #include <ps5platform/fp.h>
@@ -161,15 +167,20 @@ int main() {
     const bool unsafe_fp = flag("unsafe_fp", false);
     const bool skip_tap = flag("skip_tap", true);
     auto num = [&](const char* key, int def) { return settings.count(key) ? std::atoi(settings[key].c_str()) : def; };
-    const int fps = num("fps", -1), anisotropy = num("anisotropy", 16);  // fps -1: what the game asks for
+    const int fps = num("fps", -1), anisotropy = num("anisotropy", 16), msaa = num("msaa", 0);  // fps -1: what the game asks for
+    const bool profile = flag("profile", false);
+    const float render_scale = settings.count("render_scale") ? std::strtof(settings["render_scale"].c_str(), nullptr) : 1.0f;
     int w = 1920, h = 1080;
     if (settings.count("resolution")) std::sscanf(settings["resolution"].c_str(), "%dx%d", &w, &h);
-    LOGI("settings: glthread=%d unsafe_fp=%d skip_tap=%d resolution=%dx%d fps=%s anisotropy=%d", glthread, unsafe_fp,
-         skip_tap, w, h, fps < 0 ? "game" : std::to_string(fps).c_str(), anisotropy);
+    LOGI("settings: glthread=%d unsafe_fp=%d skip_tap=%d resolution=%dx%d fps=%s anisotropy=%d render_scale=%.2f msaa=%d "
+         "profile=%d",
+         glthread, unsafe_fp, skip_tap, w, h, fps < 0 ? "game" : std::to_string(fps).c_str(), anisotropy, render_scale,
+         msaa, profile);
     ios::gl::set_anisotropy(anisotropy);
 
     if (!gfx::init(w, h)) stay("graphics did not start (see the lines above)");
     if (glthread) LOGI("gfx: glthread %s", gfx::enable_glthread() ? "on" : "not available");
+    gl_msaa::request(msaa, gfx::width(), gfx::height());
     g_screen = true;
     status::show("STARTING", -1, {"LOOKING FOR THE GAME"});
 
@@ -208,6 +219,7 @@ int main() {
     cfg.scale = cfg.height >= 2160 ? 4.0 : 2.0;
     cfg.unsafe_fp = unsafe_fp;
     cfg.skip_tap_to_continue = skip_tap;
+    cfg.render_scale = render_scale;
     // Quit Game, Yes: the shell closes the title (never exit(): see platform.c)
     cfg.quit = [] {
         log::flush();
@@ -236,18 +248,23 @@ int main() {
         }
     }).detach();
 
+    if (profile) ios::cpu64::set_profiling(true);
     FramePacer pacer;
+    SlowFrames slow;
     auto t0 = std::chrono::steady_clock::now();
     auto last_flush = t0;
     for (int f = 1;; ++f) {
         pacer.set_fps(fps < 0 ? ios::app::preferred_fps() : fps);
         pacer.wait();
+        slow.begin();
         pad p{};
         pad_poll(&p);
         s_frame.store(f);
         ios::gamecontroller::set_pad(to_game(p));
         ios::app::frame();
-        gfx::present();  // waits for the display's vertical blank
+        slow.game_done();
+        gfx::present();
+        slow.end(f, pacer.period_ms());
         auto now = std::chrono::steady_clock::now();
         if (f % 600 == 0) {
             double s = std::chrono::duration<double>(now - t0).count();
@@ -257,6 +274,8 @@ int main() {
                      f / s, pacer.report().c_str(), st.flush_ms, st.gpu_ms, st.present_ms);
             else
                 LOGI("%d frames, %.1f fps average; %s", f, f / s, pacer.report().c_str());
+            LOGI("%d frames: game %s; %s", f, slow.report().c_str(), stream_stats::report().c_str());
+            if (profile) ios::cpu64::report_profile(600);
         }
         if (now - last_flush > std::chrono::seconds(2)) {
             log::flush();

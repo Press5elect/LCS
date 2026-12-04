@@ -18,6 +18,16 @@ struct Config {
     bool fast_poll = false;      // the main thread's short polling sleeps at 100 us (libc_misc.cpp)
     bool unsafe_fp = false;      // Dynarmic's unsafe floating-point optimisations (cpu::set_unsafe_fp)
     bool skip_tap_to_continue = true;  // the title screen's "Tap To Continue" answered with a press of A
+    // The 3D scene's resolution, as a share of the display's: 1 draws it at the display's full
+    // resolution, 2 at twice the width and height (supersampling). The game itself caps the scene
+    // at 1920 pixels wide and lowers it again on its Low and Medium detail levels.
+    float render_scale = 1.0f;
+    // The game's draw distance multiplier (m_PrefsDrawDistance: 0.5 Low, 0.75 Medium, 1.0 High);
+    // 0 leaves it to the game.
+    float draw_distance = 0.0f;
+    // The CPU's maximum clock the game is told (kHz), which sets its device class and so its
+    // default detail level: the console's 3.5 GHz makes it AndroidVeryHigh (High detail).
+    unsigned cpu_max_khz = 3500000;
 };
 
 // The game's own gamepad numbering (what its Java side passed to onJoyButtonDown/Up after mapping

@@ -3,6 +3,7 @@
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "ios/foundation.h"
 #include "ios/hle64.h"
+#include "core/stream_stats.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1116,7 +1117,10 @@ HLE(_fread) {
         }
     }
     std::FILE* f = host_file(c.g(3));
-    c.ret(f ? std::fread(mem::g2h(c.g(0)), size_t(c.x(1)), size_t(c.x(2)), f) : 0);
+    stream_stats::Timer timer(stream_stats::reads(), 0);
+    const size_t n = f ? std::fread(mem::g2h(c.g(0)), size_t(c.x(1)), size_t(c.x(2)), f) : 0;
+    timer.set_bytes(n * size_t(c.x(1)));
+    c.ret(n);
 }
 HLE(_fwrite) {
     std::FILE* f = host_file(c.g(3));
@@ -1359,7 +1363,9 @@ HLE(_open) {  // (path, flags, mode on the stack: variadic)
     c.ret(u64(s64(fd)));
 }
 HLE(_read) {
+    stream_stats::Timer timer(stream_stats::reads(), 0);
     ssize_t r = ::read(int(s32(u32(c.x(0)))), mem::g2h(c.g(1)), size_t(c.x(2)));
+    timer.set_bytes(r > 0 ? u64(r) : 0);
     if (r < 0) set_errno_from_host();
     c.ret(u64(s64(r)));
 }

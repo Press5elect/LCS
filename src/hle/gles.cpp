@@ -5,6 +5,9 @@
 #include "core/gfx.h"
 #include "hle/etc1.h"
 #include "hle/gles.h"
+#include "hle/gl_msaa.h"
+
+#include "core/stream_stats.h"
 
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
@@ -72,6 +75,7 @@ bool load() {
     if (!g_extensions.empty()) g_extensions.pop_back();
     if (host_has("GL_EXT_texture_filter_anisotropic")) api.glGetFloatv(0x84FF, &g_aniso_max);  // MAX_TEXTURE_MAX_ANISOTROPY
     LOGI("gl: anisotropic filtering %.0fx (the GPU allows %.0fx)", g_aniso > g_aniso_max ? g_aniso_max : (g_aniso < 1 ? 1.0f : g_aniso), g_aniso_max);
+    lcs::gl_msaa::init(+[](const char* n) -> void* { return reinterpret_cast<void*>(gfx::get_proc(n)); });
     LOGI("gl: advertised to the game: %s", g_extensions.c_str());
     return true;
 }
@@ -172,6 +176,50 @@ HLE(glTexParameterf) {
     add_anisotropy(target, pname, GLint(value));
 }
 
+// Framebuffers and renderbuffers, followed for MSAA on the game's scene (gl_msaa.h)
+HLE(glBindFramebuffer) {
+    GLenum target = A(c, 0);
+    GLuint fbo = A(c, 1);
+    gl_msaa::on_bind_framebuffer(target, fbo);
+    api.glBindFramebuffer(target, fbo);
+}
+HLE(glBindRenderbuffer) {
+    GLenum target = A(c, 0);
+    GLuint rb = A(c, 1);
+    gl_msaa::on_bind_renderbuffer(target, rb);
+    api.glBindRenderbuffer(target, rb);
+}
+HLE(glFramebufferTexture2D) {
+    GLenum target = A(c, 0), attachment = A(c, 1), textarget = A(c, 2);
+    GLuint tex = A(c, 3);
+    GLint level = s32(A(c, 4));
+    if (!gl_msaa::on_framebuffer_texture2d(target, attachment, textarget, tex, level))
+        api.glFramebufferTexture2D(target, attachment, textarget, tex, level);
+}
+HLE(glFramebufferRenderbuffer) {
+    GLenum target = A(c, 0), attachment = A(c, 1), rbtarget = A(c, 2);
+    GLuint rb = A(c, 3);
+    if (!gl_msaa::on_framebuffer_renderbuffer(target, attachment, rbtarget, rb))
+        api.glFramebufferRenderbuffer(target, attachment, rbtarget, rb);
+}
+HLE(glRenderbufferStorage) {
+    GLenum target = A(c, 0), format = A(c, 1);
+    GLsizei w = s32(A(c, 2)), h = s32(A(c, 3));
+    if (!gl_msaa::on_renderbuffer_storage(target, format, w, h)) api.glRenderbufferStorage(target, format, w, h);
+}
+HLE(glDeleteFramebuffers) {
+    GLsizei n = s32(A(c, 0));
+    const GLuint* ids = reinterpret_cast<const GLuint*>(mem::g2h(A(c, 1)));
+    gl_msaa::on_delete_framebuffers(n, ids);
+    api.glDeleteFramebuffers(n, ids);
+}
+HLE(glDeleteRenderbuffers) {
+    GLsizei n = s32(A(c, 0));
+    const GLuint* ids = reinterpret_cast<const GLuint*>(mem::g2h(A(c, 1)));
+    gl_msaa::on_delete_renderbuffers(n, ids);
+    api.glDeleteRenderbuffers(n, ids);
+}
+
 // Compressed textures. The game's textures are ETC1 (its Textures_ETC sets); the console's GPU has
 // no ETC decoder, so ETC1 is decoded to RGB8 here, the same on every platform. The decode is
 // exact: ETC1 defines one RGB value per pixel. Other formats go to the driver as they are.
@@ -191,6 +239,7 @@ HLE(glCompressedTexImage2D) {
             LOGW("gl: ETC1 upload %dx%d with %d bytes refused", w, h, size);
             return;
         }
+        stream_stats::Timer timer(stream_stats::textures(), u64(size));
         thread_local std::vector<u8> rgb;
         rgb.resize(size_t(w) * size_t(h) * 3);
         etc1::decode(data, w, h, rgb.data());

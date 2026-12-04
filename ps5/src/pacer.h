@@ -9,6 +9,9 @@
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #pragma once
 
+#include "core/log.h"
+#include "core/stream_stats.h"
+
 #include <chrono>
 #include <cstdio>
 #include <string>
@@ -29,6 +32,7 @@ public:
         next_ = clock::time_point{};
     }
     int fps() const { return fps_; }
+    double period_ms() const { return fps_ > 0 ? 1000.0 / fps_ : 1000.0 / 60; }
 
     // Before a frame: waits for its start time, then records the time since the last start
     void wait() {
@@ -73,6 +77,53 @@ private:
     clock::time_point next_{}, last_{};
     double min_ = 1e9, max_ = 0, sum_ = 0;
     int count_ = 0, late_ = 0;
+};
+
+// Where each frame's time went: the game's frame (its code and the calls it makes) and the
+// present. A frame over twice the period gets a line of its own (at most ten per 600 frames),
+// with the time spent in that frame decoding textures and reading files (stream_stats.h): the
+// evidence for what a hitch was.
+class SlowFrames {
+public:
+    using clock = std::chrono::steady_clock;
+    void begin() {
+        t0_ = clock::now();
+        tex0_ = stream_stats::textures().total_ns.load();
+        rd0_ = stream_stats::reads().total_ns.load();
+    }
+    void game_done() { t1_ = clock::now(); }
+    void end(int frame, double period_ms) {
+        const auto t2 = clock::now();
+        const double game = std::chrono::duration<double, std::milli>(t1_ - t0_).count();
+        const double present = std::chrono::duration<double, std::milli>(t2 - t1_).count();
+        game_sum_ += game;
+        present_sum_ += present;
+        if (game > game_max_) game_max_ = game;
+        if (present > present_max_) present_max_ = present;
+        ++n_;
+        if (game + present > 2 * period_ms && logged_ < 10) {
+            ++logged_;
+            const double tex = (stream_stats::textures().total_ns.load() - tex0_) / 1e6;
+            const double rd = (stream_stats::reads().total_ns.load() - rd0_) / 1e6;
+            LOGI("slow frame %d: %.1f ms (game %.1f, present %.1f); in it: textures decoded %.1f ms, file reads %.1f ms",
+                 frame, game + present, game, present, tex, rd);
+        }
+    }
+    // "X / Y ms (average / max), present X / Y ms", then starts a new interval
+    std::string report() {
+        char b[160];
+        std::snprintf(b, sizeof b, "%.1f / %.1f ms (average / max), present %.1f / %.1f ms, %d slow frames logged",
+                      n_ ? game_sum_ / n_ : 0.0, game_max_, n_ ? present_sum_ / n_ : 0.0, present_max_, logged_);
+        game_sum_ = present_sum_ = game_max_ = present_max_ = 0;
+        n_ = logged_ = 0;
+        return b;
+    }
+
+private:
+    clock::time_point t0_{}, t1_{};
+    std::uint64_t tex0_ = 0, rd0_ = 0;
+    double game_sum_ = 0, present_sum_ = 0, game_max_ = 0, present_max_ = 0;
+    int n_ = 0, logged_ = 0;
 };
 
 }  // namespace lcs

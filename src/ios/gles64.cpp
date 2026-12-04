@@ -6,10 +6,13 @@
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "ios/gles64.h"
 
+#include "core/stream_stats.h"
+
 #include "core/gfx.h"
 #include "hle/etc1.h"
 #include "ios/hle64.h"
 #include "ios/pvrtc.h"
+#include "hle/gl_msaa.h"
 
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
@@ -72,6 +75,7 @@ bool load() {
     LOGI("gl: advertised to the game: %s", g_extensions.c_str());
     if (host_has("GL_EXT_texture_filter_anisotropic")) api.glGetFloatv(0x84FF, &g_aniso_max);  // MAX_TEXTURE_MAX_ANISOTROPY
     LOGI("gl: anisotropic filtering %.0fx (the GPU allows %.0fx)", g_aniso > g_aniso_max ? g_aniso_max : (g_aniso < 1 ? 1.0f : g_aniso), g_aniso_max);
+    lcs::gl_msaa::init(+[](const char* n) -> void* { return reinterpret_cast<void*>(gfx::get_proc(n)); });
     return true;
 }
 
@@ -227,6 +231,50 @@ HLE(_glTexParameterf) {
     add_anisotropy(target, pname, GLint(value));
 }
 
+// Framebuffers and renderbuffers, followed for MSAA on the game's scene (gl_msaa.h)
+HLE(_glBindFramebuffer) {
+    GLenum target = u32(c.x(0));
+    GLuint fbo = u32(c.x(1));
+    gl_msaa::on_bind_framebuffer(target, fbo);
+    api.glBindFramebuffer(target, fbo);
+}
+HLE(_glBindRenderbuffer) {
+    GLenum target = u32(c.x(0));
+    GLuint rb = u32(c.x(1));
+    gl_msaa::on_bind_renderbuffer(target, rb);
+    api.glBindRenderbuffer(target, rb);
+}
+HLE(_glFramebufferTexture2D) {
+    GLenum target = u32(c.x(0)), attachment = u32(c.x(1)), textarget = u32(c.x(2));
+    GLuint tex = u32(c.x(3));
+    GLint level = s32(u32(c.x(4)));
+    if (!gl_msaa::on_framebuffer_texture2d(target, attachment, textarget, tex, level))
+        api.glFramebufferTexture2D(target, attachment, textarget, tex, level);
+}
+HLE(_glFramebufferRenderbuffer) {
+    GLenum target = u32(c.x(0)), attachment = u32(c.x(1)), rbtarget = u32(c.x(2));
+    GLuint rb = u32(c.x(3));
+    if (!gl_msaa::on_framebuffer_renderbuffer(target, attachment, rbtarget, rb))
+        api.glFramebufferRenderbuffer(target, attachment, rbtarget, rb);
+}
+HLE(_glRenderbufferStorage) {
+    GLenum target = u32(c.x(0)), format = u32(c.x(1));
+    GLsizei w = s32(u32(c.x(2))), h = s32(u32(c.x(3)));
+    if (!gl_msaa::on_renderbuffer_storage(target, format, w, h)) api.glRenderbufferStorage(target, format, w, h);
+}
+HLE(_glDeleteFramebuffers) {
+    GLsizei n = s32(u32(c.x(0)));
+    const GLuint* ids = reinterpret_cast<const GLuint*>(mem::g2h(to_g(c.x(1))));
+    gl_msaa::on_delete_framebuffers(n, ids);
+    api.glDeleteFramebuffers(n, ids);
+}
+HLE(_glDeleteRenderbuffers) {
+    GLsizei n = s32(u32(c.x(0)));
+    const GLuint* ids = reinterpret_cast<const GLuint*>(mem::g2h(to_g(c.x(1))));
+    gl_msaa::on_delete_renderbuffers(n, ids);
+    api.glDeleteRenderbuffers(n, ids);
+}
+
 HLE(_glBufferData) {
     GLenum target = u32(c.x(0));
     u64 size = c.x(1);
@@ -308,6 +356,8 @@ void upload_rgba(bool sub, GLenum target, GLint level, GLint x, GLint y, GLsizei
 bool decode_upload(bool sub, GLenum target, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum format,
                    GLsizei size, const u8* data) {
     thread_local std::vector<u8> out;
+    if (!pvrtc::is_pvrtc(format) && format != 0x8D64) return false;
+    stream_stats::Timer timer(stream_stats::textures(), u64(size > 0 ? size : 0));
     if (pvrtc::is_pvrtc(format)) {
         if (w <= 0 || h <= 0 || !data || size_t(size) < pvrtc::size(format, w, h)) {
             LOGW("gl: PVRTC upload %dx%d with %d bytes refused", w, h, size);

@@ -18,6 +18,9 @@ struct Config {
     bool unsafe_fp = false;
     bool skip_tap_to_continue = true;  // the title screen's "Tap To Continue" answered with a press of A
     std::function<void()> quit;  // the menu's Quit Game, Yes: close the program; empty: logged only
+    // The 3D scene's resolution as a share of the display's (1: full, 2: supersampled); the game
+    // itself caps the scene at 1920 pixels wide.
+    float render_scale = 1.0f;
 };
 
 bool boot(const Config& cfg);  // on the render thread, with the GL context current

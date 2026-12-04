@@ -15,9 +15,16 @@
 //   fps=N           frames a second the game runs at (default 60, what it was made for; 0: unpaced, as fast as
 //                   the display allows)
 //   anisotropy=N    anisotropic texture filtering, 1 to 16 (default 16; 0 or 1: the game's own filtering)
+//   render_scale=F  the 3D scene's resolution as a share of the display's (default 1: the display's full
+//                   resolution; 2: twice the width and height, supersampled; the game alone drew it at a quarter)
+//   draw_distance=F the game's draw distance (default: its own, 1.0 on High detail; above 1 draws farther)
+//   msaa=N          multisample anti-aliasing on the 3D scene, 2, 4 or 8 samples (default 0: off; untested on
+//                   a console)
+//   profile=1       every 600 frames, where each thread's frame time goes (the game's code, each import)
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/cpu.h"
 #include "core/gfx.h"
+#include "hle/gl_msaa.h"
 #include "core/log.h"
 #include "hle/gles.h"
 #include "pacer.h"
@@ -160,13 +167,19 @@ int main() {
     auto on = [&](const char* key) { return settings.count(key) ? settings[key] != "0" : true; };
     auto num = [&](const char* key, int def) { return settings.count(key) ? std::atoi(settings[key].c_str()) : def; };
     const bool glthread = on("glthread");
-    const int fps = num("fps", 60), anisotropy = num("anisotropy", 16);
-    LOGI("settings: glthread=%d fast_poll=%d unsafe_fp=%d skip_tap=%d fps=%d anisotropy=%d", glthread, on("fast_poll"),
-         on("unsafe_fp"), on("skip_tap"), fps, anisotropy);
+    auto real = [&](const char* key, float def) { return settings.count(key) ? std::strtof(settings[key].c_str(), nullptr) : def; };
+    const int fps = num("fps", 60), anisotropy = num("anisotropy", 16), msaa = num("msaa", 0);
+    const bool profile = settings.count("profile") && settings["profile"] != "0";
+    const float render_scale = real("render_scale", 1.0f), draw_distance = real("draw_distance", 0.0f);
+    LOGI("settings: glthread=%d fast_poll=%d unsafe_fp=%d skip_tap=%d fps=%d anisotropy=%d render_scale=%.2f "
+         "draw_distance=%.2f msaa=%d profile=%d",
+         glthread, on("fast_poll"), on("unsafe_fp"), on("skip_tap"), fps, anisotropy, render_scale, draw_distance, msaa,
+         profile);
     gl::set_anisotropy(anisotropy);
 
     if (!gfx::init(1920, 1080)) stay("graphics did not start (see the lines above)");
     if (glthread) LOGI("gfx: glthread %s", gfx::enable_glthread() ? "on" : "not available");
+    gl_msaa::request(msaa, gfx::width(), gfx::height());
     app::Config cfg;
     cfg.apk = apk;
     cfg.obb_dir = folder;
@@ -175,6 +188,8 @@ int main() {
     cfg.fast_poll = on("fast_poll");
     cfg.unsafe_fp = on("unsafe_fp");
     cfg.skip_tap_to_continue = on("skip_tap");
+    cfg.render_scale = render_scale;
+    cfg.draw_distance = draw_distance;
     cfg.width = gfx::width();
     cfg.height = gfx::height();
     // The game's Quit: the shell closes the title (never exit(): see platform.c)
@@ -204,12 +219,15 @@ int main() {
         }
     }).detach();
 
+    if (profile) cpu::set_profiling(true);
     FramePacer pacer;
     pacer.set_fps(fps);
+    SlowFrames slow;
     auto t0 = std::chrono::steady_clock::now();
     auto last = t0, last_flush = t0;
     for (int f = 1;; ++f) {
         pacer.wait();
+        slow.begin();
         auto now = std::chrono::steady_clock::now();
         float ms = std::chrono::duration<float, std::milli>(now - last).count();
         last = now;
@@ -218,10 +236,14 @@ int main() {
         s_frame.store(f);
         app::set_pad(to_game(p));
         app::frame(ms > 100.f ? 100.f : ms);
-        gfx::present();  // waits for the display's vertical blank
+        slow.game_done();
+        gfx::present();
+        slow.end(f, pacer.period_ms());
         if (f % 600 == 0) {
             double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             LOGI("%d frames, %.1f fps average; %s", f, f / s, pacer.report().c_str());
+            LOGI("%d frames: game %s; %s", f, slow.report().c_str(), stream_stats::report().c_str());
+            if (profile) cpu::report_profile(600, 8);
         }
         if (now - last_flush > std::chrono::seconds(2)) {
             log::flush();

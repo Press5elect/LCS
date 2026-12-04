@@ -7,6 +7,8 @@
 #include "ios/pvrtc.h"
 
 #include <algorithm>
+#include <array>
+#include <thread>
 #include <vector>
 
 namespace lcs::ios::pvrtc {
@@ -47,6 +49,9 @@ std::uint32_t twiddle(std::uint32_t xsize, std::uint32_t ysize, std::uint32_t x,
 }
 
 constexpr int kRep[4] = {0, 3, 5, 8};
+// Images of at least 256x256 are decoded on 4 threads (the console's game threads mostly sleep)
+constexpr std::size_t kThreadedPixels = 256 * 256;
+constexpr int kThreads = 4;
 
 }  // namespace
 
@@ -132,51 +137,89 @@ void decode(unsigned f, const std::uint8_t* data, int w, int h, std::uint8_t* rg
         return kRep[mod[std::size_t(y) * pw + x] & 3];
     };
 
+    // Each word's two colours as one row of 8 (A's r g b a, B's r g b a), so the upscaling reads
+    // four rows instead of following member pointers
+    std::vector<std::array<int, 8>> col(ca.size());
+    for (std::size_t i = 0; i < ca.size(); ++i)
+        col[i] = {ca[i].r, ca[i].g, ca[i].b, ca[i].a, cb[i].r, cb[i].g, cb[i].b, cb[i].a};
+
     const int cx = bw / 2, cy = bh / 2;  // the colours sit at the words' centres
     const int shift_rgb_hi = bpp2 ? 7 : 6, shift_rgb_lo = bpp2 ? 2 : 1;
     const int shift_a_hi = bpp2 ? 5 : 4, shift_a_lo = bpp2 ? 1 : 0;
+    auto wrapx = [&](int v) { return v < 0 ? v + nx : v >= nx ? v - nx : v; };
+    auto wrapy = [&](int v) { return v < 0 ? v + ny : v >= ny ? v - ny : v; };
 
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x) {
-            // the four words around the pixel and its position between their centres
-            int px = x - cx, py = y - cy;
-            int wx0 = (px >= 0 ? px / bw : (px - bw + 1) / bw), wy0 = (py >= 0 ? py / bh : (py - bh + 1) / bh);
-            int fx = px - wx0 * bw, fy = py - wy0 * bh;
-            int wx1 = wx0 + 1, wy1 = wy0 + 1;
-            auto wrapx = [&](int v) { return (v % nx + nx) % nx; };
-            auto wrapy = [&](int v) { return (v % ny + ny) % ny; };
-            std::size_t p = std::size_t(wrapy(wy0)) * nx + wrapx(wx0), q = std::size_t(wrapy(wy0)) * nx + wrapx(wx1);
-            std::size_t r = std::size_t(wrapy(wy1)) * nx + wrapx(wx0), s = std::size_t(wrapy(wy1)) * nx + wrapx(wx1);
-            int w00 = (bw - fx) * (bh - fy), w10 = fx * (bh - fy), w01 = (bw - fx) * fy, w11 = fx * fy;
-            auto up = [&](const std::vector<C4>& col, int C4::*ch) {
-                return w00 * (col[p].*ch) + w10 * (col[q].*ch) + w01 * (col[r].*ch) + w11 * (col[s].*ch);
-            };
-            auto ex_rgb = [&](int v) { return (v >> shift_rgb_hi) + (v >> shift_rgb_lo); };
-            auto ex_a = [&](int v) { return (v >> shift_a_hi) + (v >> shift_a_lo); };
-            int ua[4] = {ex_rgb(up(ca, &C4::r)), ex_rgb(up(ca, &C4::g)), ex_rgb(up(ca, &C4::b)), ex_a(up(ca, &C4::a))};
-            int ub[4] = {ex_rgb(up(cb, &C4::r)), ex_rgb(up(cb, &C4::g)), ex_rgb(up(cb, &C4::b)), ex_a(up(cb, &C4::a))};
+    // The pixels in cells between four word centres share those four words: walk the cells (the
+    // first row and column start half a word before the image), then the pixels in each, so no
+    // pixel divides or wraps
+    auto cells = [&](int wy_first, int wy_end) {
+    for (int wy0 = wy_first; wy0 < wy_end; ++wy0) {
+        const int y0 = wy0 * bh + cy;
+        if (y0 >= h) break;
+        const std::size_t r0 = std::size_t(wrapy(wy0)) * nx, r1 = std::size_t(wrapy(wy0 + 1)) * nx;
+        for (int wx0 = -1; wx0 < nx; ++wx0) {
+            const int x0 = wx0 * bw + cx;
+            if (x0 >= w) break;
+            const int c0 = wrapx(wx0), c1 = wrapx(wx0 + 1);
+            const std::array<int, 8>&P = col[r0 + c0], &Q = col[r0 + c1], &R = col[r1 + c0], &S = col[r1 + c1];
+            for (int fy = 0; fy < bh; ++fy) {
+                const int y = y0 + fy;
+                if (y < 0) continue;
+                if (y >= h) break;
+                // along the row the upscaled colour is linear in x: v = bw*left + fx*(right - left)
+                const int fx0 = x0 < 0 ? -x0 : 0, fx1 = std::min(bw, w - x0);
+                int v[8], d[8];
+                for (int i = 0; i < 8; ++i) {
+                    const int left = (bh - fy) * P[i] + fy * R[i], right = (bh - fy) * Q[i] + fy * S[i];
+                    d[i] = right - left;
+                    v[i] = bw * left + fx0 * d[i];
+                }
+                for (int fx = fx0; fx < fx1; ++fx) {
+                    const int x = x0 + fx;
+                    int u[8];
+                    for (int i = 0; i < 8; ++i) {
+                        u[i] = (i & 3) == 3 ? (v[i] >> shift_a_hi) + (v[i] >> shift_a_lo) : (v[i] >> shift_rgb_hi) + (v[i] >> shift_rgb_lo);
+                        v[i] += d[i];
+                    }
 
-            std::size_t pi = std::size_t(y) * pw + x;
-            int mv;
-            bool pt = false;
-            if (!bpp2) {
-                mv = mod[pi];
-                pt = punch[pi];
-            } else if (imode[pi] == 0) {
-                mv = kRep[mod[pi]];
-            } else if (mod[pi] != 0xFF) {
-                mv = kRep[mod[pi]];
-            } else if (imode[pi] == 1) {
-                mv = (rep_at(x, y - 1) + rep_at(x, y + 1) + rep_at(x - 1, y) + rep_at(x + 1, y) + 2) / 4;
-            } else if (imode[pi] == 2) {
-                mv = (rep_at(x - 1, y) + rep_at(x + 1, y) + 1) / 2;
-            } else {
-                mv = (rep_at(x, y - 1) + rep_at(x, y + 1) + 1) / 2;
+                    const std::size_t pi = std::size_t(y) * pw + x;
+                    int mv;
+                    bool pt = false;
+                    if (!bpp2) {
+                        mv = mod[pi];
+                        pt = punch[pi];
+                    } else if (imode[pi] == 0 || mod[pi] != 0xFF) {
+                        mv = kRep[mod[pi]];
+                    } else if (imode[pi] == 1) {
+                        mv = (rep_at(x, y - 1) + rep_at(x, y + 1) + rep_at(x - 1, y) + rep_at(x + 1, y) + 2) / 4;
+                    } else if (imode[pi] == 2) {
+                        mv = (rep_at(x - 1, y) + rep_at(x + 1, y) + 1) / 2;
+                    } else {
+                        mv = (rep_at(x, y - 1) + rep_at(x, y + 1) + 1) / 2;
+                    }
+                    std::uint8_t* o = rgba + (std::size_t(y) * w + x) * 4;
+                    for (int i = 0; i < 4; ++i) o[i] = std::uint8_t((u[i] * (8 - mv) + u[i + 4] * mv) / 8);
+                    if (pt) o[3] = 0;
+                }
             }
-            std::uint8_t* o = rgba + (std::size_t(y) * w + x) * 4;
-            for (int i = 0; i < 4; ++i) o[i] = std::uint8_t((ua[i] * (8 - mv) + ub[i] * mv) / 8);
-            if (pt) o[3] = 0;
         }
+    }
+    };  // cells
+
+    // Large images: rows of cells on several threads (each row writes its own pixel rows)
+    const int threads = std::size_t(w) * h >= kThreadedPixels ? kThreads : 1;
+    if (threads == 1) {
+        cells(-1, ny);
+        return;
+    }
+    std::vector<std::thread> pool;
+    const int rows = ny + 1, per = (rows + threads - 1) / threads;
+    for (int t = 1; t < threads; ++t) {
+        const int first = -1 + t * per;
+        if (first < ny) pool.emplace_back(cells, first, std::min(ny, first + per));
+    }
+    cells(-1, std::min(ny, -1 + per));
+    for (auto& t : pool) t.join();
 }
 
 }  // namespace lcs::ios::pvrtc

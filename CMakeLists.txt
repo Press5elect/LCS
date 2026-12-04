@@ -62,6 +62,7 @@ set(LCS_HLE_SOURCES
   src/hle/jni.cpp
   src/hle/etc1.cpp
   src/hle/gles.cpp
+  src/hle/gl_msaa.cpp
   src/hle/openal.cpp
   src/game/app.cpp
 )
@@ -105,6 +106,7 @@ set(LCS_IOS_SOURCES
   src/ios/iostream.cpp
   src/ios/gles64.cpp
   src/ios/pvrtc.cpp
+  src/hle/gl_msaa.cpp
   src/ios/openal64.cpp
   src/ios/gamecontroller.cpp
   src/hle/etc1.cpp

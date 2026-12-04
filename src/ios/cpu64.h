@@ -83,6 +83,9 @@ public:
     std::atomic<u32> last_svc{0};
     std::atomic<bool> in_hle{false};
     std::atomic<u64> hle_calls{0};
+    std::atomic<u64> hle_cycles{0};  // TSC cycles spent in imports (the profile)
+    std::unique_ptr<std::atomic<u64>[]> import_cycles;  // the same, per import (svc number)
+    u64 reported_cycles = 0;         // hle_cycles at the last profile report
 
     void dump(const char* why);
     void trap_return();
@@ -108,6 +111,11 @@ void set_code_cache_mb(unsigned main_mb, unsigned nested_mb);
 void set_unsafe_fp(bool on);
 void set_guest_errno(int value);  // the calling thread's guest errno (Darwin values)
 void report_threads();
+// The profile: time in each import, per thread (set_profiling(true) first). report_profile logs,
+// for each thread that called imports since the last report, a frame's time split between the
+// game's code and the imports, and the `top` costliest imports.
+void set_profiling(bool on);
+void report_profile(int frames, int top = 8);
 }  // namespace cpu64
 
 // A guest pointer from a 64-bit register value (0 stays 0). Values at or above 4 GiB are not

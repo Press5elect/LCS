@@ -74,7 +74,20 @@ Two more take a number: `fps=N` (default 60) starts the game's frames at N a sec
 was made for, so its cutscenes, animation and sound stay in step (`fps=0`: unpaced, as fast as the
 display allows); `anisotropy=N` (default 16) sets the anisotropic filtering of the game's
 mipmapped textures (`anisotropy=1`: off). The boot log reports the frame times every 600 frames
-(minimum, average, maximum, and how many frames ran late).
+(minimum, average, maximum, and how many frames ran late), and names each frame that took more than
+two frames' time with the texture decoding and file reading done in it.
+
+The game now runs at its highest detail: the title tells it the console's CPU clock, so it picks
+the High preset (full draw distance and level of detail, more peds and cars), and its 3D scene is
+drawn at the display's full resolution instead of a share of it. The display defaults are set
+again once, at the first start of this version (the menu's own choices are kept after that).
+
+| Setting | What it does |
+| --- | --- |
+| `render_scale=F` | The 3D scene's resolution as a share of the display's (default 1; 2: twice the width and height, supersampled). |
+| `draw_distance=F` | The game's draw distance (default: its own, 1.0 on High; above 1 draws farther). |
+| `msaa=N` | Multisample anti-aliasing on the 3D scene, 2, 4 or 8 samples (default 0: off; not yet tried on a console). |
+| `profile=1` | Every 600 frames, where each thread's frame time goes: the game's own code and each call it makes. |
 
 The picture goes through OpenGL ES on Zink on RADV (Vulkan): the game's GLES calls are run by
 Mesa's OpenGL ES on Zink, which draws with RADV, the Vulkan driver linked into the title. The
@@ -101,7 +114,10 @@ pause button. `/data/lcs-ios/settings.txt` takes `glthread=0` (off; on by defaul
 `unsafe_fp=1` (Dynarmic's unsafe FP; off by default, untested on the console), `skip_tap=0`
 ("Tap To Continue" waits for Cross again; by default the game goes straight to the main menu) and
 `resolution=WxH`, `fps=N` (default: the rate the game asks for, 60; `fps=0`: unpaced) and
-`anisotropy=N` (default 16; 1: off). The main and pause menus have a Quit tile, which closes the
+`anisotropy=N` (default 16; 1: off), and `render_scale=F`, `msaa=N` and `profile=1` as in the
+Android build (its 3D scene is drawn at the display's full resolution). The game's PVRTC textures
+are decoded on the CPU when they load, about three times faster than before and on four threads
+for large ones. The main and pause menus have a Quit tile, which closes the
 title after the game's "Are you sure?".
 
 On the PC build (`gtalcs-ios-host`) the iOS game boots, is driven through its menus by the

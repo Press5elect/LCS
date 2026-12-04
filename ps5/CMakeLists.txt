@@ -64,6 +64,7 @@ add_executable(eboot
   ${ROOT}/src/hle/jni.cpp
   ${ROOT}/src/hle/etc1.cpp
   ${ROOT}/src/hle/gles.cpp
+  ${ROOT}/src/hle/gl_msaa.cpp
   ${ROOT}/src/hle/openal.cpp
   ${ROOT}/src/game/app.cpp
   ${ROOT}/src/gfx/gfx_ps5gl.cpp
@@ -97,6 +98,7 @@ add_executable(eboot_ios
   ${ROOT}/src/ios/iostream.cpp
   ${ROOT}/src/ios/gles64.cpp
   ${ROOT}/src/ios/pvrtc.cpp
+  ${ROOT}/src/hle/gl_msaa.cpp
   ${ROOT}/src/ios/openal64.cpp
   ${ROOT}/src/ios/gamecontroller.cpp
   ${ROOT}/src/hle/etc1.cpp

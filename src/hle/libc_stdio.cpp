@@ -1,5 +1,6 @@
 // PS5_GTALCS - bionic's stdio and file descriptors, guest printf/scanf, and the path mapping.
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
+#include "core/stream_stats.h"
 #include "hle/hle.h"
 
 #include "core/elf.h"
@@ -438,7 +439,10 @@ HLE(fclose) {
 }
 HLE(fread) {
     std::FILE* f = host_file(A(c, 3));
-    c.ret(f ? u32(std::fread(P<u8>(c, 0), A(c, 1), A(c, 2), f)) : 0);
+    stream_stats::Timer timer(stream_stats::reads(), 0);
+    const u32 n = f ? u32(std::fread(P<u8>(c, 0), A(c, 1), A(c, 2), f)) : 0;
+    timer.set_bytes(u64(n) * A(c, 1));
+    c.ret(n);
 }
 HLE(fwrite) {
     std::FILE* f = host_file(A(c, 3));
@@ -524,7 +528,9 @@ HLE(open) {
 }
 HLE(close) { c.ret(u32(::close(int(A(c, 0))))); }
 HLE(read) {
+    stream_stats::Timer timer(stream_stats::reads(), 0);
     ssize_t n = ::read(int(A(c, 0)), P<u8>(c, 1), A(c, 2));
+    timer.set_bytes(n > 0 ? u64(n) : 0);
     if (n < 0) set_errno_from_host();
     c.ret(u32(n));
 }
