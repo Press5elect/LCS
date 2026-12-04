@@ -96,7 +96,9 @@ pause button. `/data/lcs-ios/settings.txt` takes `glthread=0` (off; on by defaul
 
 On the PC build (`gtalcs-ios-host`) the iOS game boots, is driven through its menus by the
 controller, and starts a new game: the opening cutscene with subtitles, then play in the world.
-Rockstar's "play gate" before a new game is answered offline (passed). Not yet done: the intro video (skipped), CoreGraphics text
+Rockstar's "play gate" before a new game is answered offline (passed). As in the Android build, the
+"Rockstar Games" tile of the main and pause menus and the Social Club sign-out in the game settings
+are taken out. Not yet done: the intro video (skipped), CoreGraphics text
 for the few screens that draw with it. Not yet run on a console.
 
 ## Building the PS5 build

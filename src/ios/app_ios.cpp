@@ -135,6 +135,54 @@ void use_dualsense_glyphs(const macho::Image& game) {
         LOGW("app: the game's controller icon names were not found: its own icons stay");
 }
 
+// The menus without their online entries, as in the Android title (src/game/app.cpp): aScreens,
+// the game's menu table (file 0x10039800c in the iOS executable; the symbol is stripped), holds
+// 72 screens of 0x8cc bytes, each a 0x34-byte header and 110 entries of 20 bytes {action, GXT
+// key[8], slot, target screen}; a screen's entries end at the first empty one. Taken out (the
+// entries after them move up): RS_MOFR, the "Rockstar Games" tile of the main and pause menus
+// (its page holds only the store, Rockstar Warehouse and Social Club links), and SOC_OUT, the
+// Social Club sign-out in the game settings. The table is checked before anything is changed.
+void remove_online_menu_entries(const macho::Image& game) {
+    constexpr u32 kScreen = 0x8cc, kHeader = 0x34, kEntry = 20, kEntries = (kScreen - kHeader) / kEntry;
+    constexpr u32 kScreens = 72;
+    const gaddr table = gaddr(game.to_guest(0x10039800cull));
+    const u8* base = static_cast<const u8*>(mem::g2h(table));
+    if (std::memcmp(base + 1 * kScreen, "FEP_STA", 8) != 0 || std::memcmp(base + 71 * kScreen, "FET_OPT", 8) != 0) {
+        LOGW("app: offline: the menu table is not where this version has it; its menus keep their online entries");
+        return;
+    }
+    static const char* const kRemove[] = {"RS_MOFR", "SOC_OUT"};
+    int removed = 0;
+    for (u32 sc = 0; sc < kScreens; ++sc) {
+        u8* first = static_cast<u8*>(mem::g2h(table + sc * kScreen + kHeader));
+        u32 count = 0;
+        while (count < kEntries) {
+            const u8* e = first + count * kEntry;
+            bool empty = true;
+            for (u32 i = 0; i < kEntry; ++i) empty = empty && e[i] == 0;
+            if (empty) break;
+            ++count;
+        }
+        for (u32 i = 0; i < count;) {
+            u8* e = first + i * kEntry;
+            char key[9] = {};
+            std::memcpy(key, e + 4, 8);
+            bool online = false;
+            for (const char* r : kRemove) online = online || !std::strcmp(key, r);
+            if (!online) {
+                ++i;
+                continue;
+            }
+            std::memmove(e, e + kEntry, (count - i - 1) * kEntry);
+            std::memset(first + (count - 1) * kEntry, 0, kEntry);
+            --count;
+            ++removed;
+            LOGI("app: offline: menu screen %u: %s taken out", sc, key);
+        }
+    }
+    if (!removed) LOGW("app: offline: no online menu entry found in the menu table");
+}
+
 bool boot(const Config& cfg) {
     if (!mem::init()) return false;
     cpu64::set_unsafe_fp(cfg.unsafe_fp);
@@ -210,6 +258,7 @@ bool boot(const Config& cfg) {
         });
     }
     use_dualsense_glyphs(game);
+    remove_online_menu_entries(game);
     if (cfg.skip_tap_to_continue) {
         g_tap_flag = gaddr(game.to_guest(0x10061715aull));
         g_tap_state = gaddr(game.to_guest(0x10061715cull));
