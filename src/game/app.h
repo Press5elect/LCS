@@ -30,6 +30,9 @@ struct Config {
     unsigned cpu_max_khz = 3500000;
     // A Cheats entry in the pause menus, leading to the game's own cheats page
     bool cheats = true;
+    // The title's settings as pages of the game's own Options menu (add_settings_rows, once the
+    // settings are read); the options panel stays
+    bool settings_in_menu = false;
 };
 
 // The game's own gamepad numbering (what its Java side passed to onJoyButtonDown/Up after mapping
@@ -51,6 +54,9 @@ void frame(float ms);          // one viewOnDrawFrame; ms: time since the last f
 void set_pad(const Pad& pad);
 // The game's draw distance from now on (0: the game's own again, from its next detail change)
 void set_draw_distance(float d);  // the pad's state for the next frame (changes are sent as events)
+// The settings panel's rows (core/options) as pages of the game's menu, with settings_in_menu;
+// after options::init
+void add_settings_rows();
 void pause();
 void resume();
 

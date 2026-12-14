@@ -6,16 +6,20 @@
 #include "core/elf.h"
 #include "core/log.h"
 #include "core/memory.h"
+#include "core/menu_rows.h"
+#include "core/options.h"
 #include "hle/apk.h"
 #include "hle/fs.h"
 #include "hle/gles.h"
 #include "hle/jni.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <memory>
 
 namespace lcs::hle {
@@ -210,6 +214,101 @@ void add_cheats_menu_entry() {
     }
 }
 
+// ---- The title's settings in the game's own menu ------------------------------------------------
+// The rows of the options panel as pages of the game's frontend (core/menu_rows.h): drawn, chosen
+// and changed by the game's own code, in its font and layout, with its sounds. The frontend's code
+// is pointed at the title in three places:
+// - CMenuManager::Draw's CText::Get(TheText, key) calls for the page's title (Draw+0x684), its
+//   first row (+0x7ec, +0x2788) and each row's name (+0x2cc8) go to the title, which answers the
+//   title's keys and passes the others to CText::Get.
+// - CMenuManager::Draw, a row's value: the switch on the row's action (actions 2 to 146) leaves
+//   every other action at its default case, which clears the value (Draw+0x26a4: mov r2, #0, then
+//   str r2, [r11, #-0xec], the value's text). The mov becomes a call to the title, which sets r2
+//   to the row's value for the title's actions and to 0 for the others.
+// - CMenuManager::ProcessButtonPresses, left, right and Cross: its two calls of
+//   ProcessMultiMenuOptions(dir) (+0x44c, +0xc04) go to the title, which steps the title's rows
+//   (with the game's change sound, 196) and passes the others to ProcessMultiMenuOptions.
+// Every instruction is checked first; any other version keeps its menu as it is. The code is
+// changed at boot (before the game runs), the pages made once the settings are read.
+gaddr g_menu_table = 0, g_text_get = 0, g_multi = 0, g_play_sound = 0, g_dm_audio = 0;
+bool g_menu_patched = false;
+std::map<std::string, gaddr> g_menu_text;  // UTF-16 text in the HLE data area, a buffer per key
+std::vector<gaddr> g_row_value;            // and per row, for its value
+
+gaddr put_text(gaddr& buf, const std::string& text) {
+    if (!buf) buf = mem::data_alloc(64 * 2, 4);
+    menu_rows::to_utf16(mem::ptr<u16>(buf), 64, text);
+    return buf;
+}
+
+bool bl_to(gaddr at, gaddr target) {  // an ARM bl at `at` calling `target`
+    const u32 w = mem::read<u32>(at);
+    if ((w >> 24) != 0xEB) return false;
+    const s32 off = s32(w << 8) >> 6;  // imm24 * 4, sign-extended
+    return at + 8 + u32(off) == target;
+}
+void write_bl(gaddr at, gaddr target) {
+    mem::write<u32>(at, 0xEB000000u | ((u32(s32(target - (at + 8)) >> 2)) & 0xFFFFFFu));
+}
+
+void patch_settings_menu() {
+    g_menu_table = g_game->find("aScreens");
+    const gaddr draw = g_game->find("_ZN12CMenuManager4DrawEv"),
+                buttons = g_game->find("_ZN12CMenuManager20ProcessButtonPressesEv");
+    g_text_get = g_game->find("_ZN5CText3GetEPKc");
+    g_multi = g_game->find("_ZN12CMenuManager23ProcessMultiMenuOptionsEa");
+    g_play_sound = g_game->find("_ZN8cDMAudio17PlayFrontEndSoundEtj");
+    g_dm_audio = g_game->find("DMAudio");
+    if (!g_menu_table || !draw || !buttons || !g_text_get || !g_multi || !g_play_sound || !g_dm_audio || (draw & 1) ||
+        (buttons & 1)) {
+        LOGW("app: settings in the game's menu: the frontend's functions were not all found; the menu stays as it is");
+        return;
+    }
+    const gaddr value_at = draw + 0x26a4, multi_at[2] = {buttons + 0x44c, buttons + 0xc04};
+    const gaddr name_at[4] = {draw + 0x684, draw + 0x7ec, draw + 0x2788, draw + 0x2cc8};
+    bool ok = mem::read<u32>(value_at) == 0xE3A02000u && mem::read<u32>(value_at + 4) == 0xE50B20ECu &&
+              bl_to(multi_at[0], g_multi) && bl_to(multi_at[1], g_multi) && menu_rows::table_is_known(mem::ptr<u8>(g_menu_table));
+    for (gaddr at : name_at) ok = ok && bl_to(at, g_text_get);
+    if (!ok) {
+        LOGW("app: settings in the game's menu: the frontend is not what this version has; the menu stays as it is");
+        return;
+    }
+    const gaddr value = hle::thunk_for_fn("lcs_menu_row_value", [](Cpu& c) {
+        const int row = menu_rows::row_of_action(c.r(3) + 2);
+        if (row < 0) {
+            c.r(2) = 0;
+            return;
+        }
+        while (int(g_row_value.size()) <= row) g_row_value.push_back(0);
+        c.r(2) = put_text(g_row_value[size_t(row)], options::value(row));
+    });
+    const gaddr name = hle::thunk_for_fn("lcs_menu_text", [](Cpu& c) {
+        const char* key = mem::str(c.arg(1));
+        std::string text;
+        if (menu_rows::text_of_key(key, text))
+            c.ret(put_text(g_menu_text[key], text));
+        else
+            c.ret(u32(c.call(g_text_get, {c.arg(0), c.arg(1)})));
+    });
+    const gaddr multi = hle::thunk_for_fn("lcs_menu_row_change", [](Cpu& c) {
+        const gaddr menu = c.arg(0);
+        const int row = menu_rows::chosen_row(mem::ptr<u8>(g_menu_table), mem::read<u32>(menu + 0xa8), mem::read<u32>(menu + 0xc));
+        if (row < 0) {
+            c.call(g_multi, {menu, c.arg(1)});
+            return;
+        }
+        options::step(row, s8(c.arg(1) & 0xFF));
+        c.call(g_play_sound, {g_dm_audio, 196, 0});
+    });
+    write_bl(value_at, value);
+    for (gaddr at : name_at) write_bl(at, name);
+    write_bl(multi_at[0], multi);
+    write_bl(multi_at[1], multi);
+    g_menu_patched = true;
+    LOGI("app: settings in the game's menu: the frontend takes the title's rows");
+}
+
+// ---- The game fully offline ----------------------------------------------------------------------
 // The game fully offline. Its online layer (SocialServices: Rockstar Social Club sign-in, cloud
 // saves, analytics and telemetry, the Social Club screen) reaches a Social Club object that is
 // only built when the Java side starts the online service, which the console does not have: the
@@ -392,6 +491,7 @@ bool boot(const Config& cfg) {
     hle::report_missing();
     go_offline();
     if (cfg.cheats) add_cheats_menu_entry();
+    if (cfg.settings_in_menu) patch_settings_menu();
     use_dualsense_glyphs();
     use_console_detail(cfg);
     if (cfg.skip_tap_to_continue) {
@@ -461,6 +561,7 @@ void frame(float ms) {
     }
     Cpu::current().call(g_draw, {jni::env(), jni::find_class(kJniLib), bits});
     check_detail_once();
+    if (g_menu_patched) options::save_if_changed();
     // The detail the game is using, logged whenever it changes (its saved settings load after the
     // first frames; the menu can change it), with the title screen's state beside it
     if (g_detail && g_draw_dist) {
@@ -476,6 +577,13 @@ void frame(float ms) {
     }
 }
 void set_draw_distance(float d) { g_force_draw_distance = d; }
+
+void add_settings_rows() {
+    static bool done = false;
+    if (!g_menu_patched || done) return;
+    done = true;
+    menu_rows::add_pages(mem::ptr<u8>(g_menu_table));
+}
 
 void set_pad(const Pad& in) {
     Pad pad = in;

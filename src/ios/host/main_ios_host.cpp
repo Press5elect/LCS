@@ -179,6 +179,7 @@ int main(int argc, char** argv) {
         else if (a == "--rte") rte = next();  // FACTOR[:FILTER], e.g. 4:easu (the ps5gl build)
         else if (a == "--render-scale") cfg.render_scale = std::strtof(next().c_str(), nullptr);
         else if (a == "--no-cheats") cfg.cheats = false;
+        else if (a == "--menu-settings") cfg.settings_in_menu = true;  // the settings as pages of the game's menu
         else if (a == "--no-skip-tap") cfg.skip_tap_to_continue = false;  // "Tap To Continue" waits
         else {
             std::fprintf(stderr, "unknown option %s\n", a.c_str());
@@ -225,6 +226,7 @@ int main(int argc, char** argv) {
         log::close();
         return 1;
     }
+    ios::app::add_settings_rows();
     static std::atomic<int> s_frame{0};
     std::thread([] {
         int seen = -1, reported = -1;

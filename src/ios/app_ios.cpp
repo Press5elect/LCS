@@ -4,6 +4,8 @@
 
 #include "core/log.h"
 #include "core/memory.h"
+#include "core/menu_rows.h"
+#include "core/options.h"
 #include "ios/cpu64.h"
 #include "ios/foundation.h"
 #include "ios/gamecontroller.h"
@@ -197,6 +199,105 @@ void use_render_scale(const macho::Image& game, float scale) {
     }));
     b[1] = kRet;
     LOGI("app: the 3D scene at %.2fx the screen's resolution (the game's own cap: 1920 pixels wide)", g_render_scale);
+}
+
+// ---- The title's settings in the game's own menu ------------------------------------------------
+// The same pages as the Android build's (core/menu_rows.h), drawn, chosen and changed by the
+// game's own frontend. The executable is stripped; the frontend's code (file addresses) is the
+// Android release's, compiled for arm64, and is pointed at the title in three places, each
+// instruction replaced by a call to the title in place (svc), the rest left as it is:
+// - CMenuManager::Draw (0x1000c4900), CText::Get(TheText, key) (0x1002c8998) for the page's title
+//   (five calls, one per kind of page: 0x1000c6538...0x1000c66bc) and the rows' names (0x1000c6950,
+//   0x1000c7158, 0x1000c966c, 0x1000ca780): the title answers its own keys and passes the others
+//   to CText::Get.
+// - Draw, a row's value: the switch on the row's action (0x1000c7178: sub w9, w9, #2, then cmp w9,
+//   #0x91; b.hi to the end of the switch with the value's text, x28, at 0). For the title's
+//   actions the title sets x28 to the row's value and w9 past the switch's cases (the game's
+//   default); for the others it does the sub.
+// - CMenuManager::ProcessButtonPresses, its two calls of ProcessMultiMenuOptions(dir)
+//   (0x1000cf258, called from 0x1000cdcd0 and 0x1000ce184): the title steps its rows, with the
+//   game's change sound (cDMAudio::PlayFrontEndSound at 0x100129fb8 on DMAudio at 0x10067a470,
+//   sound 196, as ProcessMultiMenuOptions ends), and passes the others on. The menu's screen is
+//   at +0x110, its chosen row at +0xc.
+// Every instruction is checked first; any other version keeps its menu as it is.
+gaddr g_menu_table = 0, g_text_get = 0, g_multi = 0, g_play_sound = 0, g_dm_audio = 0;
+bool g_menu_patched = false;
+std::map<std::string, gaddr> g_menu_text;  // UTF-16 text in the HLE data area, a buffer per key
+std::vector<gaddr> g_row_value;            // and per row, for its value
+
+gaddr put_text(gaddr& buf, const std::string& text) {
+    if (!buf) buf = mem::data_alloc(64 * 2, 8);
+    menu_rows::to_utf16(static_cast<u16*>(mem::g2h(buf)), 64, text);
+    return buf;
+}
+
+void patch_settings_menu(const macho::Image& game) {
+    auto at = [&](u64 file) { return static_cast<u32*>(mem::g2h(gaddr(game.to_guest(file)))); };
+    auto is_bl = [](u64 from, u64 to, u32 w) {  // a bl at file address `from` calling `to`
+        if ((w >> 26) != 0x25) return false;
+        const s64 off = s64(s32(w << 6) >> 6) * 4;
+        return u64(s64(from) + off) == to;
+    };
+    constexpr u64 kTextGet = 0x1002c8998ull, kMulti = 0x1000cf258ull;
+    static const u64 kNames[] = {0x1000c6538ull, 0x1000c6584ull, 0x1000c65d0ull, 0x1000c661cull, 0x1000c66bcull,
+                                 0x1000c6950ull, 0x1000c7158ull, 0x1000c966cull, 0x1000ca780ull};
+    static const u64 kMultiCalls[] = {0x1000cdcd0ull, 0x1000ce184ull};
+    constexpr u64 kValue = 0x1000c7178ull;
+    constexpr u32 kSubW9 = 0x51000929u, kCmpW9 = 0x7102453fu;  // sub w9, w9, #2; cmp w9, #0x91
+    const gaddr table = gaddr(game.to_guest(0x10039800cull));
+    bool ok = menu_rows::table_is_known(static_cast<const u8*>(mem::g2h(table))) && at(kValue)[0] == kSubW9 &&
+              at(kValue)[1] == kCmpW9;
+    for (u64 a : kNames) ok = ok && is_bl(a, kTextGet, *at(a));
+    for (u64 a : kMultiCalls) ok = ok && is_bl(a, kMulti, *at(a));
+    // ProcessMultiMenuOptions ends with the change sound: adrp/add x0 (DMAudio), mov w1, #0xc4, mov
+    // w2, #0, ldp, ldp, b PlayFrontEndSound
+    const u32* tail = at(0x1000cf4f0ull);
+    ok = ok && tail[0] == 0x52801881u && tail[1] == 0x52800002u && is_bl(0x1000cf500ull, 0x100129fb8ull, tail[4] | 0x80000000u);  // a b: a bl without bit 31
+    if (!ok) {
+        LOGW("app: settings in the game's menu: the frontend is not what this version has; the menu stays as it is");
+        return;
+    }
+    g_menu_table = table;
+    g_text_get = gaddr(game.to_guest(kTextGet));
+    g_multi = gaddr(game.to_guest(kMulti));
+    g_play_sound = gaddr(game.to_guest(0x100129fb8ull));
+    g_dm_audio = gaddr(game.to_guest(0x10067a470ull));
+    auto svc = [](gaddr thunk) { return 0xD4000001u | (u32((thunk - layout::kThunkBase) / 8) << 5); };
+    const u32 value = svc(hle::thunk_for_fn("lcs_menu_row_value", [](Cpu64& c) {
+        const u32 action = u32(c.x(9));
+        const int row = menu_rows::row_of_action(action);
+        if (row < 0) {
+            c.set_x(9, u32(action - 2));
+            return;
+        }
+        while (int(g_row_value.size()) <= row) g_row_value.push_back(0);
+        c.set_x(28, put_text(g_row_value[size_t(row)], options::value(row)));
+        c.set_x(9, 0x1000);  // past the switch's cases: its default, which keeps x28
+    }));
+    const u32 name = svc(hle::thunk_for_fn("lcs_menu_text", [](Cpu64& c) {
+        const char* key = mem::str(gaddr(c.x(1)));
+        std::string text;
+        if (key && menu_rows::text_of_key(key, text))
+            c.ret(put_text(g_menu_text[key], text));
+        else
+            c.ret(c.call(g_text_get, {c.x(0), c.x(1)}));
+    }));
+    const u32 multi = svc(hle::thunk_for_fn("lcs_menu_row_change", [](Cpu64& c) {
+        const gaddr menu = gaddr(c.x(0));
+        const int row = menu_rows::chosen_row(static_cast<const u8*>(mem::g2h(g_menu_table)), mem::read<u32>(menu + 0x110),
+                                              mem::read<u32>(menu + 0xc));
+        if (row < 0) {
+            c.call(g_multi, {c.x(0), c.x(1)});
+            return;
+        }
+        options::step(row, s8(c.x(1) & 0xFF));
+        c.call(g_play_sound, {g_dm_audio, 196, 0});
+    }));
+    at(kValue)[0] = value;
+    for (u64 a : kNames) *at(a) = name;
+    for (u64 a : kMultiCalls) *at(a) = multi;
+    g_menu_patched = true;
+    LOGI("app: settings in the game's menu: the frontend takes the title's rows");
 }
 
 // The game's graphics detail level (0 Low, 1 Medium, 2 High; it reads it beside the scene's
@@ -393,6 +494,7 @@ bool boot(const Config& cfg) {
     g_quit = cfg.quit;
     quit_from_menu(game);
     use_render_scale(game, cfg.render_scale);
+    if (cfg.settings_in_menu) patch_settings_menu(game);
     g_detail = gaddr(game.to_guest(0x100397390ull));
     if (cfg.skip_tap_to_continue) {
         g_tap_flag = gaddr(game.to_guest(0x10061715aull));
@@ -462,11 +564,21 @@ void frame() {
     }
     foundation::run_main_queue();
     uikit::glk_frame();
+    if (g_menu_patched) options::save_if_changed();
     if (g_detail && mem::read<u32>(g_detail) != g_detail_seen) {
         g_detail_seen = mem::read<u32>(g_detail);
         static const char* const kLevel[] = {"Low", "Medium", "High"};
         LOGI("app: graphics detail %s", g_detail_seen < 3 ? kLevel[g_detail_seen] : "?");
     }
+}
+
+// The pages, once the settings are read (options::init)
+void add_settings_rows() {
+    static bool done = false;
+    if (!g_menu_patched || done) return;
+    done = true;
+    const int rows = menu_rows::add_pages(static_cast<u8*>(mem::g2h(g_menu_table)));
+    LOGI("app: settings in the game's menu: %d rows on its pages", rows);
 }
 
 }  // namespace lcs::ios::app

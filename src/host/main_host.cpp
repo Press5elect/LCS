@@ -12,6 +12,8 @@
 #include "core/memory.h"
 #include "core/log.h"
 #include "game/app.h"
+#include "core/options.h"
+#include "core/options_items.h"
 
 #include <miniz.h>
 
@@ -22,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -73,6 +76,7 @@ int main(int argc, char** argv) {
         else if (a == "--fast-poll") cfg.fast_poll = true;
         else if (a == "--unsafe-fp") cfg.unsafe_fp = true;
         else if (a == "--no-cheats") cfg.cheats = false;
+        else if (a == "--menu-settings") cfg.settings_in_menu = true;  // the settings as pages of the game's menu
         else if (a == "--no-skip-tap") cfg.skip_tap_to_continue = false;  // "Tap To Continue" waits
         else if (a == "--profile") profile = true;
         else if (a == "--msaa") msaa = std::atoi(next().c_str());
@@ -115,6 +119,23 @@ int main(int argc, char** argv) {
         LOGE("host: boot failed");
         log::close();
         return 1;
+    }
+    if (cfg.settings_in_menu) {  // the console's rows, from <data>/settings.txt (nothing live on the PC)
+        std::map<std::string, std::string> settings;
+        if (std::FILE* f = std::fopen((data + "/settings.txt").c_str(), "r")) {
+            char line[256];
+            while (std::fgets(line, sizeof line, f)) {
+                std::string l(line);
+                const auto eq = l.find('=');
+                if (eq == std::string::npos || l[0] == '#') continue;
+                std::string v = l.substr(eq + 1);
+                while (!v.empty() && (v.back() == '\n' || v.back() == '\r' || v.back() == ' ')) v.pop_back();
+                settings[l.substr(0, eq)] = v;
+            }
+            std::fclose(f);
+        }
+        options::init(data + "/settings.txt", options::standard_items(settings, options::Live{}));
+        app::add_settings_rows();
     }
     // Watchdog: when a frame takes over 400 ms, report what every guest thread is doing.
     static std::atomic<int> s_frame{0};

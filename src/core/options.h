@@ -63,4 +63,14 @@ struct View {
 };
 View view();
 
+// The same rows in the game's own menu (core/menu_rows.h; game/app.cpp, ios/app_ios.cpp). Left
+// and right step through a row's choices and wrap, as the game's own options do; the change is
+// applied as the panel applies it, and written to settings.txt by save_if_changed.
+int count();
+std::string key(int row);    // the settings.txt key
+std::string label(int row);
+std::string value(int row);  // the choice's text, with "(restart)" when it waits for the next start
+void step(int row, int dir);
+void save_if_changed();      // settings.txt, two seconds after the last change (the panel saves on closing)
+
 }  // namespace lcs::options

@@ -4,6 +4,7 @@
 
 #include "core/log.h"
 
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <mutex>
@@ -19,6 +20,7 @@ struct State {
     std::vector<std::string> at_start;  // each item's value when the title started
     std::vector<int> index;             // each item's chosen choice
     bool open = false, dirty = false, wait_release = false;
+    std::chrono::steady_clock::time_point changed_at;  // the last change, for save_if_changed
     int selected = 0;
     Buttons last;
 };
@@ -92,6 +94,7 @@ void change(int dir) {
     i = next;
     it.value = it.choices[size_t(i)].value;
     g.dirty = true;
+    g.changed_at = std::chrono::steady_clock::now();
     LOGI("options: %s=%s%s", it.key.c_str(), it.value.c_str(), it.live ? "" : " (at the next start)");
     if (it.live && it.apply) it.apply(it.value);
 }
@@ -182,6 +185,80 @@ View view() {
         v.rows.push_back(std::move(r));
     }
     return v;
+}
+
+int count() {
+    std::lock_guard lk(g_lock);
+    return int(g.items.size());
+}
+
+std::string key(int row) {
+    std::lock_guard lk(g_lock);
+    return row >= 0 && row < int(g.items.size()) ? g.items[size_t(row)].key : std::string();
+}
+
+// The game's menu writes its rows' names in title case ("Dynamic Shadows") and their values in
+// capitals ("ON", "HIGH"); the title's rows are written the same way there.
+std::string label(int row) {
+    std::lock_guard lk(g_lock);
+    if (row < 0 || row >= int(g.items.size())) return {};
+    std::string l = g.items[size_t(row)].label;
+    static const char* const kSmall[] = {"a", "an", "and", "in", "of", "on", "the", "to"};
+    bool start = true;
+    for (size_t i = 0; i < l.size(); ++i) {
+        if (l[i] == ' ' || l[i] == '-') {
+            start = true;
+            continue;
+        }
+        if (!start) continue;
+        start = false;
+        size_t end = l.find_first_of(" -", i);
+        const std::string word = l.substr(i, end == std::string::npos ? std::string::npos : end - i);
+        bool small = i > 0 && l[i - 1] == ' ';
+        if (small) {
+            small = false;
+            for (const char* w : kSmall) small = small || word == w;
+        }
+        if (!small && l[i] >= 'a' && l[i] <= 'z') l[i] = char(l[i] - 'a' + 'A');
+    }
+    return l;
+}
+
+std::string value(int row) {
+    std::lock_guard lk(g_lock);
+    if (row < 0 || row >= int(g.items.size())) return {};
+    const Item& it = g.items[size_t(row)];
+    const int c = g.index[size_t(row)];
+    std::string v = c >= 0 ? it.choices[size_t(c)].text : it.value;
+    if (!it.live && it.value != g.at_start[size_t(row)]) v += " (restart)";
+    for (char& ch : v)
+        if (ch >= 'a' && ch <= 'z') ch = char(ch - 'a' + 'A');
+    return v;
+}
+
+void step(int row, int dir) {
+    std::lock_guard lk(g_lock);
+    if (row < 0 || row >= int(g.items.size()) || dir == 0) return;
+    Item& it = g.items[size_t(row)];
+    const int n = int(it.choices.size());
+    if (n == 0) return;
+    int& i = g.index[size_t(row)];
+    const int from = i < 0 ? 0 : i;
+    i = ((from + (dir > 0 ? 1 : -1)) % n + n) % n;
+    it.value = it.choices[size_t(i)].value;
+    g.dirty = true;
+    g.changed_at = std::chrono::steady_clock::now();
+    LOGI("options: %s=%s%s (the game's menu)", it.key.c_str(), it.value.c_str(), it.live ? "" : " (at the next start)");
+    if (it.live && it.apply) it.apply(it.value);
+}
+
+void save_if_changed() {
+    std::lock_guard lk(g_lock);
+    if (!g.dirty || g.open) return;  // the open panel saves when it closes
+    // Two seconds after the last change: a run of presses is one write
+    if (std::chrono::steady_clock::now() - g.changed_at < std::chrono::seconds(2)) return;
+    save();
+    g.dirty = false;
 }
 
 }  // namespace lcs::options

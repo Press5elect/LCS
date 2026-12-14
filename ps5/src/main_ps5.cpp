@@ -26,6 +26,8 @@
 //   texture_upscale=N    the game's textures remade at 2x, 4x or 6x on the GPU by RTE (RTE by Press5elect;
 //                        default 0: off; untested on a console)
 //   texture_filter=NAME  RTE's filter: edge-lanczos2 (default), lanczos3, easu, easu-rcas, fsrcnn, esr, xbrz
+//   menu_settings=1      these settings also as pages of the game's own Options menu: Display > Enhancements
+//                        and rows of Game Settings (default 0: off; untested on a console); the panel stays
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/cpu.h"
 #include "gfx/rte_zink.h"
@@ -229,6 +231,7 @@ int main() {
     cfg.unsafe_fp = on("unsafe_fp");
     cfg.skip_tap_to_continue = on("skip_tap");
     cfg.cheats = on("cheats");
+    cfg.settings_in_menu = settings.count("menu_settings") && settings["menu_settings"] != "0";
     cfg.render_scale = render_scale;
     cfg.draw_distance = draw_distance;
     cfg.width = gfx::width();
@@ -270,6 +273,7 @@ int main() {
         live.fps = [](int n) { s_fps.store(n); };
         live.default_fps = 60;
         options::init(data + "/settings.txt", options::standard_items(settings, live));
+        app::add_settings_rows();
     }
     FramePacer pacer;
     SlowFrames slow;

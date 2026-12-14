@@ -23,6 +23,9 @@ struct Config {
     float render_scale = 1.0f;
     // A Cheats entry in the pause menus, leading to the game's own cheats page
     bool cheats = true;
+    // The title's settings as pages of the game's own Options menu (add_settings_rows, once the
+    // settings are read); the quick-settings panel stays
+    bool settings_in_menu = false;
 };
 
 bool boot(const Config& cfg);  // on the render thread, with the GL context current
@@ -30,5 +33,8 @@ void frame();                  // one GLKit frame: the run loop's work, -update,
 int preferred_fps();
 // Where the game's executable was loaded: its file address 0x100000000 + a is at guest a + slide.
 unsigned game_slide();
+// The settings panel's rows (core/options) as pages of the game's menu, with settings_in_menu;
+// once, after options::init
+void add_settings_rows();
 
 }  // namespace lcs::ios::app
