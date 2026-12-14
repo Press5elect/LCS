@@ -69,7 +69,7 @@ inline std::vector<Item> standard_items(const std::map<std::string, std::string>
     add({"cheats", "Cheats in the pause menu", "A Cheats entry after Resume, leading to the game's own cheats page.",
          on_off, get("cheats", "1"), false, {}});
     add({"menu_settings", "Settings in the game's menu", "These settings also in the game's Options menu: Display > Enhancements, and Game Settings.",
-         on_off, get("menu_settings", "0"), false, {}});
+         on_off, get("menu_settings", "1"), false, {}});
     add({"glthread", "GL on its own thread", "Mesa's glthread: the game's GL calls run beside the game.", on_off,
          get("glthread", "1"), false, {}});
     add({"profile", "Performance log", "Every 600 frames, where each thread's time goes, in the boot log.", on_off,

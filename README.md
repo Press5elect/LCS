@@ -98,7 +98,7 @@ again once, at the first start of this version (the menu's own choices are kept 
 | `texture_upscale=N` | The game's textures remade at 2x, 4x or 6x on the GPU by RTE (default 0: off; not yet tried on a console). See below. |
 | `texture_filter=NAME` | RTE's filter: `edge-lanczos2` (default), `lanczos3`, `easu`, `easu-rcas`, `fsrcnn`, `esr` (Real-ESRGAN), `xbrz` (pixel art). |
 | `cheats=0` | No Cheats entry in the pause menu (by default it is there). |
-| `menu_settings=1` | These settings also in the game's own Options menu (default 0: off; not yet tried on a console). See below. |
+| `menu_settings=0` | These settings not in the game's own Options menu (by default they are there). See below. |
 | `profile=1` | Every 600 frames, where each thread's frame time goes: the game's own code and each call it makes. |
 
 Most of these settings can also be changed in the game: press Options and the touch pad together.
@@ -108,8 +108,8 @@ SMAA, the draw distance, texture filtering and the frame rate change at once. MS
 resolution, the cheats entry, glthread and the performance log take effect at the next start (the
 panel shows those in amber).
 
-With `menu_settings=1` (or the panel's "Settings in the game's menu", at the next start) the same
-settings are also in the game's own Options menu, drawn and changed by the game's frontend in its
+The same settings are also in the game's own Options menu (`menu_settings=0`, or the panel's
+"Settings in the game's menu" set to Off, takes them out at the next start), drawn and changed by the game's frontend in its
 font and with its sounds, as if the game had them: Options > Display has an Enhancements row,
 leading to a page with the graphics settings (SMAA, MSAA, 3D resolution, draw distance, texture
 filtering, texture upscaling and its filter, frame rate), and Options > Game Settings has the
@@ -166,7 +166,7 @@ pause button. `/data/lcs-ios/settings.txt` takes `glthread=0` (off; on by defaul
 ("Tap To Continue" waits for Cross again; by default the game goes straight to the main menu) and
 `resolution=WxH`, `fps=N` (default: the rate the game asks for, 60; `fps=0`: unpaced) and
 `anisotropy=N` (default 16; 1: off), and `render_scale=F`, `msaa=N`, `smaa=1`, `texture_upscale=N`, `texture_filter=NAME`, `cheats=0`,
-`menu_settings=1` and `profile=1` as in the Android build, and the same settings panel (Options and the touch pad;
+`menu_settings=0` and `profile=1` as in the Android build, and the same settings panel (Options and the touch pad;
 without the draw distance, which the iOS game does not have) (its 3D scene is drawn at the display's full resolution). The game's PVRTC textures
 are decoded on the CPU when they load, with AVX2 for the common 4-bit format, and on four threads that
 stay up for images of 128x128 and larger. The main and pause menus have a Quit tile, which closes the

@@ -28,8 +28,8 @@
 //   texture_upscale=N    the game's textures remade at 2x, 4x or 6x on the GPU by RTE (RTE by Press5elect;
 //                        default 0: off; untested on a console)
 //   texture_filter=NAME  RTE's filter: edge-lanczos2 (default), lanczos3, easu, easu-rcas, fsrcnn, esr, xbrz
-//   menu_settings=1      these settings also as pages of the game's own Options menu: Display > Enhancements
-//                        and rows of Game Settings (default 0: off; untested on a console); the panel stays
+//   menu_settings=0      these settings not in the game's own Options menu (default 1: Display > Enhancements
+//                        and rows of Game Settings); the panel stays either way
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/gfx.h"
 #include "gfx/rte_zink.h"
@@ -265,7 +265,7 @@ int main() {
     cfg.unsafe_fp = unsafe_fp;
     cfg.skip_tap_to_continue = skip_tap;
     cfg.cheats = flag("cheats", true);
-    cfg.settings_in_menu = flag("menu_settings", false);
+    cfg.settings_in_menu = flag("menu_settings", true);
     cfg.render_scale = render_scale;
     // Quit Game, Yes: the shell closes the title (never exit(): see platform.c)
     cfg.quit = [data] {
