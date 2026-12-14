@@ -1,6 +1,7 @@
 // PS5_GTALCS - the iOS build's libSystem: the C library, threads, locks, time, files and
 // dispatch, as the game's arm64 code calls them (Darwin's ABI and structure layouts).
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
+#include "core/thread_hook.h"
 #include "ios/foundation.h"
 #include "ios/hle64.h"
 #include "core/stream_stats.h"
@@ -841,6 +842,7 @@ HLE(_pthread_create) {
     u64 id = g_next_thread_id.fetch_add(1);
     if (out) mem::write<u64>(out, id);
     std::thread([fn, arg, stack, id] {
+        threads::started();
         Cpu64& t = Cpu64::current();
         t.thread_id = id;
         t.name = "t" + std::to_string(id);
@@ -980,6 +982,7 @@ HLE(_dispatch_async) {
         return;
     }
     std::thread([blk] {
+        threads::started();
         Cpu64::current().name = "dispatch";
         objc::call_block(blk);
     }).detach();

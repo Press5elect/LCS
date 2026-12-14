@@ -89,6 +89,8 @@ add_executable(eboot
   src/main_ps5.cpp
   src/audio_ps5.cpp
   src/platform.c
+  src/ps5_clock.c
+  src/thread_layout.c
   src/libc_gaps.c
 )
 target_include_directories(eboot PRIVATE ${ROOT}/src src ${LCS_MESA}/include ${PS5_PAYLOAD_SDK}/target/include)
@@ -134,6 +136,8 @@ add_executable(eboot_ios
   src/main_ios_ps5.cpp
   src/audio_ps5.cpp
   src/platform.c
+  src/ps5_clock.c
+  src/thread_layout.c
   src/libc_gaps.c
 )
 target_include_directories(eboot_ios PRIVATE ${ROOT}/src src ${LCS_MESA}/include ${PS5_PAYLOAD_SDK}/target/include)

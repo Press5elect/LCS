@@ -1,5 +1,6 @@
 // PS5_GTALCS - bionic's pthreads and semaphores on host threads.
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
+#include "core/thread_hook.h"
 #include "hle/hle.h"
 
 #include <atomic>
@@ -137,6 +138,7 @@ HLE(pthread_create) {
     mem::write<u32>(out, tid);
     LOGI("thread: %u starts at 0x%08x (stack %u KiB)", tid, start, stack / 1024);
     t->host = std::thread([t, tid, start, arg, stack] {
+        threads::started();
 #if defined(__PROSPERO__)
         ps5_fp_ieee();  // a console thread starts flushing denormals; Android's do not
 #endif

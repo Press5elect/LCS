@@ -79,8 +79,12 @@ fi
 # (src/libc_gaps.c, for libc++'s std::filesystem), and Mesa's weak C++ thread_local hook for the
 # C variable _mesa_glapi_tls_Context to an empty function (src/libc_gaps.c). Kept local, as the
 # recipe keeps its names.
-printf '{\n    local:\n        isatty;\n        pathconf;\n        _ZTH23_mesa_glapi_tls_Context;\n};\n' \
+printf '{\n    local:\n        isatty;\n        pathconf;\n        _ZTH23_mesa_glapi_tls_Context;\n        __wrap_clock_gettime;\n};\n' \
     > "$work/link/libc-gaps-local.map"
+# The title's clock_gettime(CLOCK_MONOTONIC) from the processor's counter (src/ps5_clock.c, from
+# Crux2 by Press5elect): a system call of about 20 us becomes about 12 ns, for the game, the iOS
+# HLE's clocks, glthread and the driver alike.
+radv_link_flags+=(--wrap=clock_gettime)
 radv_link_flags+=(--defsym=isatty=ps5_isatty --defsym=pathconf=lcs_pathconf
     --defsym=_ZTH23_mesa_glapi_tls_Context=lcs_tls_init_none
     --version-script "$work/link/libc-gaps-local.map")

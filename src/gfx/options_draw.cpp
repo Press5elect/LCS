@@ -199,20 +199,55 @@ void text(const std::string& s, float x, float y, float px, Color c) {
     }
 }
 
-// The panel, laid out on a 1920x1080 frame and scaled to the display
+// `str` in lines no wider than `w` at size `px` (words kept whole; a word wider than `w` alone on its line)
+std::vector<std::string> wrap(const std::string& str, float w, float px) {
+    std::vector<std::string> lines;
+    std::string line, word;
+    auto put = [&] {
+        if (word.empty()) return;
+        const std::string longer = line.empty() ? word : line + " " + word;
+        if (!line.empty() && text_width(longer, px) > w) {
+            lines.push_back(line);
+            line = word;
+        } else {
+            line = longer;
+        }
+        word.clear();
+    };
+    for (char ch : str) {
+        if (ch == ' ') put();
+        else word += ch;
+    }
+    put();
+    if (!line.empty()) lines.push_back(line);
+    return lines;
+}
+
+// The panel, laid out on a 1920x1080 frame and scaled to the display. Opaque, over a dark shade, and every
+// line of its footer wrapped inside it: the game's menu showed through and long lines ran past its edge.
 void build(const options::View& v, float scale) {
-    const Color shade{0, 0, 0, 0.55f}, panel{0.06f, 0.07f, 0.09f, 0.94f}, chosen{0.16f, 0.36f, 0.78f, 0.95f},
-        white{1, 1, 1, 1}, grey{0.72f, 0.74f, 0.78f, 1}, amber{1.0f, 0.75f, 0.25f, 1};
+    const Color shade{0, 0, 0, 0.72f}, panel{0.06f, 0.07f, 0.09f, 1.0f}, chosen{0.16f, 0.36f, 0.78f, 1.0f},
+        white{1, 1, 1, 1}, grey{0.78f, 0.80f, 0.84f, 1}, amber{1.0f, 0.75f, 0.25f, 1};
     const float s = scale;
-    const float pw = 1160 * s, row = 58 * s, title = 92 * s, foot = 190 * s;
-    const float ph = title + row * float(v.rows.size()) + foot;
+    const float pw = 1240 * s, row = 54 * s, title = 88 * s, small = 26 * s, line = 36 * s;
     const float W = 1920 * s, H = 1080 * s;
-    const float px = (W - pw) / 2, py = std::max(20 * s, (H - ph) / 2);
+    const float px = (W - pw) / 2, inner = pw - 80 * s;
+    std::vector<std::pair<std::string, Color>> foot;
+    for (const auto& l : wrap(v.help, inner, small)) foot.push_back({l, grey});
+    const std::string when = v.restart ? "Changes in amber take effect at the next start." : "Changes take effect at once.";
+    for (const auto& l : wrap(when, inner, small)) foot.push_back({l, v.restart ? amber : grey});
+    for (const auto& l : wrap("Up/Down: choose. Left/Right or Cross: change. Circle: close and save.", inner, small))
+        foot.push_back({l, grey});
+    // RTE's attribution terms (its NOTICE): the title's legal notices and this panel name it
+    for (const auto& l : wrap("Texture upscaling: RTE by Press5elect, with parts from OGBox by Press5elect", inner, small))
+        foot.push_back({l, grey});
+    const float ph = title + row * float(v.rows.size()) + 18 * s + line * float(foot.size()) + 24 * s;
+    const float py = std::max(10 * s, (H - ph) / 2);
     box(0, 0, W, H, shade);
     box(px, py, px + pw, py + ph, panel);
     text("Settings", px + 40 * s, py + 26 * s, 46 * s, white);
     const std::string brand = "PS5_GTALCS by Press5elect";
-    text(brand, px + pw - 40 * s - text_width(brand, 26 * s), py + 40 * s, 26 * s, grey);
+    text(brand, px + pw - 40 * s - text_width(brand, small), py + 40 * s, small, grey);
     float y = py + title;
     for (size_t i = 0; i < v.rows.size(); ++i) {
         const auto& r = v.rows[i];
@@ -225,15 +260,10 @@ void build(const options::View& v, float scale) {
         y += row;
     }
     y += 18 * s;
-    text(v.help, px + 40 * s, y, 26 * s, grey);
-    y += 44 * s;
-    text(v.restart ? "Changes in amber take effect at the next start." : "Changes take effect at once.", px + 40 * s, y,
-         26 * s, v.restart ? amber : grey);
-    y += 40 * s;
-    text("Up/Down: choose   Left/Right or Cross: change   Circle: close and save", px + 40 * s, y, 26 * s, grey);
-    y += 40 * s;
-    // RTE's attribution terms (its NOTICE): the title's legal notices and this panel name it
-    text("Texture upscaling: RTE by Press5elect, with parts from OGBox by Press5elect", px + 40 * s, y, 26 * s, grey);
+    for (const auto& [l, c] : foot) {
+        text(l, px + 40 * s, y, small, c);
+        y += line;
+    }
 }
 
 struct Saved {

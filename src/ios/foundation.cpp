@@ -1,6 +1,7 @@
 // PS5_GTALCS - the iOS build's Foundation and CoreFoundation: the parts the game's Objective-C
 // layer uses, as host classes.
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
+#include "core/thread_hook.h"
 #include "ios/foundation.h"
 
 #include "core/log.h"
@@ -421,6 +422,7 @@ void init() {
         id self = c.g(0), arg = c.g(3);
         SEL s = SEL(c.x(2));
         std::thread([self, s, arg] {
+            threads::started();
             Cpu64::current().name = "objc-bg";
             send(self, sel_name(s), {arg});
         }).detach();
@@ -1095,6 +1097,7 @@ void init() {
         SEL s = SEL(c.x(2));
         id target = c.g(3), arg = c.g(4);
         std::thread([s, target, arg] {
+            threads::started();
             Cpu64::current().name = "nsthread";
             send(target, sel_name(s), {arg});
         }).detach();

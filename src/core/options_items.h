@@ -72,6 +72,8 @@ inline std::vector<Item> standard_items(const std::map<std::string, std::string>
          on_off, get("menu_settings", "1"), false, {}});
     add({"glthread", "GL on its own thread", "Mesa's glthread: the game's GL calls run beside the game.", on_off,
          get("glthread", "1"), false, {}});
+    add({"thread_layout", "Game thread on its own core", "The game's main thread alone on core 0, its other threads elsewhere (as OGBox and Crux2 do).",
+         on_off, get("thread_layout", "1"), false, {}});
     add({"profile", "Performance log", "Every 600 frames, where each thread's time goes, in the boot log.", on_off,
          get("profile", "0"), false, {}});
     return items;

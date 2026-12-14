@@ -49,6 +49,11 @@ own licences, which are kept as they are; the terms above do not apply to them:
                                    (MIT), FSRCNN_Tensorflow's models (Apache-2.0), Real-ESRGAN's model
                                    (BSD-3-Clause) and xBRZ (GPL-3.0), as its NOTICE lists
 
+The console's clock (ps5/src/ps5_clock.c and .h, tests/clock/) is from Crux2 (Press5elect/Crux2,
+GPL-3.0-or-later): keep "Crux2 by Press5elect". The thread layout (ps5/src/thread_layout.c and .h)
+follows Crux2's and OGBox's (Press5elect/OGBox, GPL-3.0-or-later): keep "Crux2 by Press5elect" and
+"OGBox by Press5elect".
+
 SMAA (src/gfx/smaa/, from iryoku/smaa at 71c806a: the shader and its lookup textures) is the work of
 Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro and Diego Gutierrez, under the MIT
 licence in src/gfx/smaa/LICENSE.txt.

@@ -9,6 +9,7 @@
 // read straight from its word. Large images are split into rows of cells over a few threads that
 // stay up for the title's life.
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
+#include "core/thread_hook.h"
 #include "ios/pvrtc.h"
 
 #include <algorithm>
@@ -112,6 +113,7 @@ private:
     void start(int want) {
         while (int(threads_.size()) < want)
             threads_.emplace_back([this] {
+                threads::started();
                 unsigned seen = 0;
                 std::unique_lock lk(mu_);
                 for (;;) {

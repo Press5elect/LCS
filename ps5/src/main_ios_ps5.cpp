@@ -48,6 +48,9 @@
 #include "core/stream_stats.h"
 #include "frame_probe.h"
 #include "platform.h"
+#include "ps5_clock.h"
+#include "thread_layout.h"
+#include "core/thread_hook.h"
 
 #include <ps5platform/fp.h>
 
@@ -205,6 +208,10 @@ int main() {
     auto num = [&](const char* key, int def) { return settings.count(key) ? std::atoi(settings[key].c_str()) : def; };
     const int fps = num("fps", -1), anisotropy = num("anisotropy", 16), msaa = num("msaa", 0), smaa = num("smaa", 0);  // fps -1: what the game asks for
     const bool profile = flag("profile", false);
+    // Where the threads run (thread_layout=0: the console's own placement): the game's threads off
+    // core 0 from their start; the main thread moves onto core 0 alone before the first frame.
+    const bool thread_layout = flag("thread_layout", true);
+    if (thread_layout) threads::g_start_hook.store(&lcs_pin_other);
     const bool probe = num("profile", 0) == 2;  // profile=2: also sample the long frames (frame_probe.h)
     if (probe) frame_probe::start();
     const float render_scale = settings.count("render_scale") ? std::strtof(settings["render_scale"].c_str(), nullptr) : 1.0f;
@@ -299,6 +306,14 @@ int main() {
     if (profile) ios::cpu64::set_profiling(true);
     static std::atomic<int> s_fps{fps};
     {
+        // What the clocks cost on this console (Crux2's probe): clock_gettime(CLOCK_MONOTONIC) is
+        // answered from the processor's counter (src/ps5_clock.c, the link wraps it).
+        char line[192];
+        uint64_t thread_cpu_ns = 0;
+        ps5px_clock_probe_line(line, sizeof(line), 200, &thread_cpu_ns);
+        if (line[0]) LOGI("%s", line);
+    }
+    {
         options::Live live;
         live.smaa = [](bool on) { gfx::smaa::set_enabled(on); };
         live.anisotropy = [](int a) { ios::gl::set_anisotropy(a); };
@@ -306,6 +321,12 @@ int main() {
         live.default_fps = -1;
         options::init(data + "/settings.txt", options::standard_items(settings, live));
         ios::app::add_settings_rows();
+    }
+    if (thread_layout) {
+        const int e = lcs_pin_current(LCS_GAME_CPUS);
+        if (e) LOGI("threads: the game's main thread could not be kept to processors 0x%llx (errno %d)", LCS_GAME_CPUS, e);
+        else LOGI("threads: the game's main thread on processors 0x%llx (core 0 alone), its other threads on 0x%llx",
+                  LCS_GAME_CPUS, LCS_OTHER_CPUS);
     }
     FramePacer pacer;
     SlowFrames slow;
@@ -344,6 +365,11 @@ int main() {
         slow.end(f, pacer.period_ms());
         auto now = std::chrono::steady_clock::now();
         if (f % 600 == 0) {
+            if (f % 6000 == 0) {
+                char clock[256];
+                ps5px_clock_line(clock, sizeof(clock));
+                if (clock[0]) LOGI("%s", clock);
+            }
             double s = std::chrono::duration<double>(now - t0).count();
             gfx::SwapTimes st;
             if (gfx::swap_times(st))

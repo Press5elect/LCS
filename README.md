@@ -99,13 +99,14 @@ again once, at the first start of this version (the menu's own choices are kept 
 | `texture_filter=NAME` | RTE's filter: `edge-lanczos2` (default), `lanczos3`, `easu`, `easu-rcas`, `fsrcnn`, `esr` (Real-ESRGAN), `xbrz` (pixel art). |
 | `cheats=0` | No Cheats entry in the pause menu (by default it is there). |
 | `menu_settings=0` | These settings not in the game's own Options menu (by default they are there). See below. |
+| `thread_layout=0` | The console places the game's threads as it likes (by default the game's main thread has core 0 to itself and its other threads run elsewhere). See below. |
 | `profile=1` | Every 600 frames, where each thread's frame time goes: the game's own code and each call it makes. |
 
 Most of these settings can also be changed in the game: press Options and the touch pad together.
 The game pauses and the title's settings panel opens over it. Up and down choose a setting, left
 and right (or Cross) change it, and Circle closes the panel and saves the choices to `settings.txt`.
 SMAA, the draw distance, texture filtering and the frame rate change at once. MSAA, the 3D
-resolution, the cheats entry, glthread and the performance log take effect at the next start (the
+resolution, the cheats entry, glthread, the thread layout and the performance log take effect at the next start (the
 panel shows those in amber).
 
 The same settings are also in the game's own Options menu (`menu_settings=0`, or the panel's
@@ -113,7 +114,7 @@ The same settings are also in the game's own Options menu (`menu_settings=0`, or
 font and with its sounds, as if the game had them: Options > Display has an Enhancements row,
 leading to a page with the graphics settings (SMAA, MSAA, 3D resolution, draw distance, texture
 filtering, texture upscaling and its filter, frame rate), and Options > Game Settings has the
-others (the cheats entry, this setting, glthread, the performance log). Left and right (or Cross)
+others (the cheats entry, this setting, glthread, the game thread's core, the performance log). Left and right (or Cross)
 change a row; a choice that takes effect at the next start says "(restart)". The choices are saved
 to `settings.txt` two seconds after the last change. The panel stays as it is. Both builds; any
 other version of the game keeps its menu as it is.
@@ -137,6 +138,15 @@ The game's GL calls run on Mesa's glthread, beside the game's own thread. The ti
 few questions the game and the title's own GL layer ask of GL (which buffer is bound at each draw,
 whether a framebuffer is complete, the unpack alignment) from its own records, so the game's
 thread never stops to wait for the driver to catch up.
+
+The title reads the time from the processor's own counter: clock_gettime (CLOCK_MONOTONIC), a
+system call of about 20 microseconds on the console, becomes a read of about 12 nanoseconds for the
+game, the iOS build's clocks, glthread and the graphics driver alike (Crux2's clock, checked against
+the kernel's once a second; the boot log's `clock:` lines say what it costs and how far apart the two
+were). The game's main thread (the emulated CPU and its GL calls) has core 0 to itself, both of its
+hardware threads, and the game's other threads start on the other cores, as OGBox and Crux2 place
+their emulated CPUs (`thread_layout=0` leaves the placement to the console; the boot log's
+`threads:` line says what was done).
 
 The picture goes through OpenGL ES on Zink on RADV (Vulkan): the game's GLES calls are run by
 Mesa's OpenGL ES on Zink, which draws with RADV, the Vulkan driver linked into the title. The
@@ -166,7 +176,7 @@ pause button. `/data/lcs-ios/settings.txt` takes `glthread=0` (off; on by defaul
 ("Tap To Continue" waits for Cross again; by default the game goes straight to the main menu) and
 `resolution=WxH`, `fps=N` (default: the rate the game asks for, 60; `fps=0`: unpaced) and
 `anisotropy=N` (default 16; 1: off), and `render_scale=F`, `msaa=N`, `smaa=1`, `texture_upscale=N`, `texture_filter=NAME`, `cheats=0`,
-`menu_settings=0` and `profile=1` as in the Android build, and the same settings panel (Options and the touch pad;
+`menu_settings=0`, `thread_layout=0` and `profile=1` as in the Android build, and the same settings panel (Options and the touch pad;
 without the draw distance, which the iOS game does not have) (its 3D scene is drawn at the display's full resolution). The game's PVRTC textures
 are decoded on the CPU when they load, with AVX2 for the common 4-bit format, and on four threads that
 stay up for images of 128x128 and larger. The main and pause menus have a Quit tile, which closes the
