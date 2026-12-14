@@ -204,7 +204,7 @@ void build(const options::View& v, float scale) {
     const Color shade{0, 0, 0, 0.55f}, panel{0.06f, 0.07f, 0.09f, 0.94f}, chosen{0.16f, 0.36f, 0.78f, 0.95f},
         white{1, 1, 1, 1}, grey{0.72f, 0.74f, 0.78f, 1}, amber{1.0f, 0.75f, 0.25f, 1};
     const float s = scale;
-    const float pw = 1160 * s, row = 58 * s, title = 92 * s, foot = 150 * s;
+    const float pw = 1160 * s, row = 58 * s, title = 92 * s, foot = 190 * s;
     const float ph = title + row * float(v.rows.size()) + foot;
     const float W = 1920 * s, H = 1080 * s;
     const float px = (W - pw) / 2, py = std::max(20 * s, (H - ph) / 2);
@@ -231,6 +231,9 @@ void build(const options::View& v, float scale) {
          26 * s, v.restart ? amber : grey);
     y += 40 * s;
     text("Up/Down: choose   Left/Right or Cross: change   Circle: close and save", px + 40 * s, y, 26 * s, grey);
+    y += 40 * s;
+    // RTE's attribution terms (its NOTICE): the title's legal notices and this panel name it
+    text("Texture upscaling: RTE by Press5elect, with parts from OGBox by Press5elect", px + 40 * s, y, 26 * s, grey);
 }
 
 struct Saved {

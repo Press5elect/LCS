@@ -55,6 +55,12 @@ inline std::vector<Item> standard_items(const std::map<std::string, std::string>
     add({"anisotropy", "Texture filtering", "Anisotropic filtering, for textures loaded from now on.",
          {{"1", "Off"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}, {"16", "16x"}}, get("anisotropy", "16"), true,
          [f = live.anisotropy](const std::string& v) { if (f) f(std::atoi(v.c_str())); }});
+    add({"texture_upscale", "Texture upscaling", "RTE by Press5elect: the game's textures remade at 2x, 4x or 6x on the GPU.",
+         {{"0", "Off"}, {"2", "2x"}, {"4", "4x"}, {"6", "6x"}}, get("texture_upscale", "0"), false, {}});
+    add({"texture_filter", "Texture upscaling filter", "How RTE remakes the textures (Texture upscaling on).",
+         {{"edge-lanczos2", "Edge Lanczos-2"}, {"lanczos3", "Lanczos-3"}, {"easu", "FSR1 EASU"}, {"easu-rcas", "FSR1 EASU + RCAS"},
+          {"fsrcnn", "FSRCNN"}, {"esr", "Real-ESRGAN"}, {"xbrz", "xBRZ (pixel art)"}},
+         get("texture_filter", "edge-lanczos2"), false, {}});
     std::vector<Choice> rates = {{"30", "30"}, {"60", "60"}, {"0", "Unlimited"}};
     if (live.default_fps < 0) rates.insert(rates.begin(), {"-1", "Game"});
     add({"fps", "Frame rate", "Frames a second the game runs at (60: what it was made for).", rates,

@@ -69,7 +69,7 @@ constexpr int kRep[4] = {0, 3, 5, 8};
 
 // (Only used inside this file, so no calling convention depends on AVX being on: the console has it,
 // a PC build without -march just runs the same code in two halves)
-#pragma clang diagnostic ignored "-Wpsabi"
+#pragma GCC diagnostic ignored "-Wpsabi"  // (clang reads the GCC form too)
 // Eight lanes for a word pair's colours (A r g b a, B r g b a), four for one pixel
 typedef int I8 __attribute__((vector_size(32)));
 typedef int I4 __attribute__((vector_size(16)));

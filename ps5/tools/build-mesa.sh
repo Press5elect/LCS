@@ -6,7 +6,7 @@
 #   ps5/tools/build-mesa.sh            -> .deps/mesa-ps5/
 #
 # Writes .deps/mesa-ps5/libvulkan_radeon.a (RADV, linked whole), libps5gl_all.a (ps5gl, Zink,
-# the GL state tracker; linked after RADV), include/ (ps5gl.h, KHR/, GLES2/, GLES3/) and
+# the GL state tracker; linked after RADV), include/ (ps5gl.h, zink_public.h, KHR/, GLES2/, GLES3/) and
 # PROVENANCE.txt. It builds the way PS5_Vulkan's tools/build-radv.sh builds RADV's release
 # archive (its cross files, SDK and options, at this title's Mesa pin), with Zink and ps5gl added, and
 # uses the host tools (mesa_clc, vtn_bindgen2) that script built: run

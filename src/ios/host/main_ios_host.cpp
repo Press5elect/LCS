@@ -9,6 +9,9 @@
 #include "core/options_items.h"
 #include "ios/gles64.h"
 #include "gfx/smaa.h"
+#ifdef LCS_RTE
+#include "gfx/rte_zink.h"
+#endif
 #include "hle/gl_msaa.h"
 #include "core/log.h"
 #include "core/stream_stats.h"
@@ -134,6 +137,7 @@ int main(int argc, char** argv) {
     std::string data = "./lcs-ios-data";
     std::set<int> shot_at;
     int frames = 600, shot_every = 0, msaa = 0, smaa = 0, sample_first = 0, sample_last = -1;
+    std::string rte;  // --rte
     std::string sample_file;
     int pace_fps = 0;
     int trace_first = 0, trace_last = -1;  // --trace-frames FIRST-LAST: the import trace for those frames only
@@ -172,6 +176,7 @@ int main(int argc, char** argv) {
         }
         else if (a == "--msaa") msaa = std::atoi(next().c_str());
         else if (a == "--smaa") smaa = 1;
+        else if (a == "--rte") rte = next();  // FACTOR[:FILTER], e.g. 4:easu (the ps5gl build)
         else if (a == "--render-scale") cfg.render_scale = std::strtof(next().c_str(), nullptr);
         else if (a == "--no-cheats") cfg.cheats = false;
         else if (a == "--no-skip-tap") cfg.skip_tap_to_continue = false;  // "Tap To Continue" waits
@@ -187,6 +192,12 @@ int main(int argc, char** argv) {
     if (!gfx::init(cfg.width, cfg.height)) return 1;
     gl_msaa::request(msaa, gfx::width(), gfx::height());
     gfx::smaa::set_enabled(smaa != 0);
+#ifdef LCS_RTE
+    if (!rte.empty()) {
+        const auto colon = rte.find(':');
+        gfx::rte_zink::start(std::atoi(rte.c_str()), colon == std::string::npos ? "" : rte.substr(colon + 1));
+    }
+#endif
     {
         std::map<std::string, std::string> settings;  // the panel's rows from the host's flags
         settings["smaa"] = smaa ? "1" : "0";

@@ -5,6 +5,9 @@
 #include "core/cpu.h"
 #include "core/gfx.h"
 #include "gfx/smaa.h"
+#ifdef LCS_RTE
+#include "gfx/rte_zink.h"
+#endif
 #include "hle/gl_msaa.h"
 #include "core/memory.h"
 #include "core/log.h"
@@ -48,6 +51,7 @@ int main(int argc, char** argv) {
     std::string data = "./lcs-data";
     std::set<int> shot_at;
     int frames = 600, shot_every = 0, msaa = 0, smaa = 0;
+    std::string rte;  // --rte
     bool glthread = false;  // --glthread: Mesa's glthread (the ps5gl build)
     bool profile = false;   // --profile: a line a thread every 600 frames (cpu::report_profile)
     float step_ms = 0;   // --step-ms: a fixed frame time passed to the game (and slept), 0 = real time
@@ -73,6 +77,7 @@ int main(int argc, char** argv) {
         else if (a == "--profile") profile = true;
         else if (a == "--msaa") msaa = std::atoi(next().c_str());
         else if (a == "--smaa") smaa = 1;
+        else if (a == "--rte") rte = next();  // FACTOR[:FILTER], e.g. 4:easu (the ps5gl build)
         else if (a == "--render-scale") cfg.render_scale = std::strtof(next().c_str(), nullptr);
         else if (a == "--draw-distance") cfg.draw_distance = std::strtof(next().c_str(), nullptr);
         else if (a == "--cpu-khz") cfg.cpu_max_khz = unsigned(std::strtoul(next().c_str(), nullptr, 10));
@@ -99,6 +104,12 @@ int main(int argc, char** argv) {
     if (!gfx::init(cfg.width, cfg.height)) return 1;
     gl_msaa::request(msaa, gfx::width(), gfx::height());
     gfx::smaa::set_enabled(smaa != 0);
+#ifdef LCS_RTE
+    if (!rte.empty()) {
+        const auto colon = rte.find(':');
+        gfx::rte_zink::start(std::atoi(rte.c_str()), colon == std::string::npos ? "" : rte.substr(colon + 1));
+    }
+#endif
     if (glthread) LOGI("host: glthread %s", gfx::enable_glthread() ? "on" : "not available");
     if (!app::boot(cfg)) {
         LOGE("host: boot failed");

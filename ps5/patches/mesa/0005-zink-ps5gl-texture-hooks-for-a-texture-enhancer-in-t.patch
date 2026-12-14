@@ -1,0 +1,514 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Press5elect <press5elect@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 12:00:00 +0000
+Subject: [PATCH] zink, ps5gl: texture hooks, for a texture enhancer in the
+ program
+
+zink_set_texture_hooks gives a program linked with Zink (a PS5 title's
+RTE texture upscaling) four events: a 2D colour texture of one layer and
+one sample was written (an upload, a copy or a blit into it: every write
+barrier, and host image copies), it was freed or drawn into (never
+offered again), a draw samples it with a view of all its levels (the
+hook may return an image view to sample instead, in
+SHADER_READ_ONLY_OPTIMAL), and the frame's end, outside any render pass,
+with the batch's command buffer, submitted right after. After the frame
+hook every bound texture is offered again, so a replaced or retired view
+leaves the descriptors before the next draw.
+
+zink_texture_hook_source readies a texture for compute shaders' sampled
+reads in that command buffer (in order: the batch keeps it, and its later
+writes in the batch are not moved before the read),
+zink_texture_hook_defer runs a function once the batch has finished on
+the GPU (before the batch's resources are let go), and
+zink_texture_hook_device gives the instance, devices and queue family.
+ps5gl_screen returns ps5gl's Zink screen. With no hooks set nothing
+changes but a flag test on write barriers.
+
+diff --git a/src/gallium/drivers/zink/zink_batch.c b/src/gallium/drivers/zink/zink_batch.c
+index c615d47..c74f050 100644
+--- a/src/gallium/drivers/zink/zink_batch.c
++++ b/src/gallium/drivers/zink/zink_batch.c
+@@ -65,6 +65,9 @@ reset_batch_state_internal(struct zink_screen *screen, struct zink_batch_state *
+    if (result != VK_SUCCESS)
+       mesa_loge("ZINK: vkResetCommandPool failed (%s)", vk_Result_to_str(result));
+ 
++   /* the texture hooks' deferred work (their views of the batch's images go first) */
++   zink_texture_hook_run_deferred(bs);
++
+    /* unref/reset all used resources */
+    reset_obj_list(screen, bs, &bs->real_objs);
+    reset_obj_list(screen, bs, &bs->slab_objs);
+@@ -254,6 +257,8 @@ zink_batch_state_destroy(struct zink_screen *screen, struct zink_batch_state *bs
+    util_dynarray_fini(&bs->swapchain_obj);
+    util_dynarray_fini(&bs->swapchain_obj_unsync);
+    util_dynarray_fini(&bs->zombie_samplers);
++   zink_texture_hook_run_deferred(bs);
++   util_dynarray_fini(&bs->hook_defer);
+    util_dynarray_fini(&bs->bindless_releases[0]);
+    util_dynarray_fini(&bs->bindless_releases[1]);
+    util_dynarray_fini(&bs->acquires);
+@@ -374,6 +379,7 @@ create_batch_state(struct zink_context *ctx)
+    bs->wait_semaphore_values = UTIL_DYNARRAY_INIT;
+    bs->fd_wait_semaphore_stages = UTIL_DYNARRAY_INIT;
+    bs->zombie_samplers = UTIL_DYNARRAY_INIT;
++   bs->hook_defer = UTIL_DYNARRAY_INIT;
+    bs->freed_sparse_backing_bos = UTIL_DYNARRAY_INIT;
+    bs->acquires = UTIL_DYNARRAY_INIT;
+    bs->acquire_flags = UTIL_DYNARRAY_INIT;
+diff --git a/src/gallium/drivers/zink/zink_context.c b/src/gallium/drivers/zink/zink_context.c
+index e178150..4f3d8fe 100644
+--- a/src/gallium/drivers/zink/zink_context.c
++++ b/src/gallium/drivers/zink/zink_context.c
+@@ -23,6 +23,7 @@
+ 
+ #include "zink_clear.h"
+ #include "zink_context.h"
++#include "zink_public.h"
+ #include "zink_descriptors.h"
+ #include "zink_fence.h"
+ #include "zink_format.h"
+@@ -604,6 +605,8 @@ zink_create_sampler_state(struct pipe_context *pctx,
+    if (!screen->info.have_EXT_non_seamless_cube_map)
+       sampler->emulate_nonseamless = !state->seamless_cube_map;
+ 
++   sampler->hook_clamp = (state->wrap_s != PIPE_TEX_WRAP_REPEAT && state->wrap_s != PIPE_TEX_WRAP_MIRROR_REPEAT) |
++                         (state->wrap_t != PIPE_TEX_WRAP_REPEAT && state->wrap_t != PIPE_TEX_WRAP_MIRROR_REPEAT) << 1;
+    return sampler;
+ }
+ 
+@@ -750,6 +753,95 @@ update_descriptor_state_ssbo_lazy(struct zink_context *ctx, mesa_shader_stage sh
+    return res;
+ }
+ 
++/* The texture hooks (zink_public.h) */
++static struct zink_texture_hooks texture_hooks;
++bool zink_texture_hooks_on;
++
++void
++zink_set_texture_hooks(const struct zink_texture_hooks *hooks)
++{
++   if (hooks)
++      texture_hooks = *hooks;
++   else
++      memset(&texture_hooks, 0, sizeof(texture_hooks));
++   zink_texture_hooks_on = hooks && hooks->written;
++}
++
++static void
++texture_hook_unbind(struct zink_context *ctx, struct zink_resource *res);
++
++void
++zink_texture_hook_write(struct zink_context *ctx, struct zink_resource *res, VkAccessFlags flags)
++{
++   if (res->obj->is_buffer || res->hook_never)
++      return;
++   const struct pipe_resource *p = &res->base.b;
++   bool drawn = flags & (VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
++                         VK_ACCESS_SHADER_WRITE_BIT);
++   bool offered = p->target == PIPE_TEXTURE_2D && p->array_size == 1 && p->depth0 == 1 && p->nr_samples <= 1 &&
++                  !util_format_is_depth_or_stencil(p->format) && !res->obj->dt && !res->transient &&
++                  !(p->bind & (PIPE_BIND_SCANOUT | PIPE_BIND_SHARED | PIPE_BIND_DISPLAY_TARGET));
++   if (drawn || !offered) {
++      res->hook_never = true;
++      if (res->hook_id) {
++         if (texture_hooks.released)
++            texture_hooks.released(texture_hooks.user, res->hook_id);
++         res->hook_id = 0;
++         /* the slots it is bound to sample its own view again */
++         texture_hook_unbind(ctx, res);
++      }
++      return;
++   }
++   struct zink_texture_hook_desc d = {
++      .res = res, .id = res->hook_id,
++      .width = p->width0, .height = p->height0, .levels = p->last_level + 1,
++      .format = res->format,
++   };
++   res->hook_id = texture_hooks.written(texture_hooks.user, &d);
++   if (!res->hook_id)
++      res->hook_never = true;
++}
++
++void
++zink_texture_hook_released(struct zink_resource *res)
++{
++   if (res->hook_id && texture_hooks.released)
++      texture_hooks.released(texture_hooks.user, res->hook_id);
++   res->hook_id = 0;
++}
++
++static VkComponentSwizzle
++hook_swizzle(VkComponentSwizzle s, VkComponentSwizzle identity)
++{
++   return s == VK_COMPONENT_SWIZZLE_IDENTITY ? identity : s;
++}
++
++/* The view a draw samples instead of the texture's own, or VK_NULL_HANDLE */
++static VkImageView
++texture_hook_sample(struct zink_context *ctx, mesa_shader_stage shader, unsigned slot, struct zink_resource *res)
++{
++   if (!texture_hooks.sample || ctx->blitting || shader == MESA_SHADER_COMPUTE)
++      return VK_NULL_HANDLE;
++   const struct zink_sampler_view *sv = zink_sampler_view(ctx->sampler_views[shader][slot]);
++   const VkImageViewCreateInfo *ivci = &sv->ivci;
++   if (ivci->viewType != VK_IMAGE_VIEW_TYPE_2D || ivci->subresourceRange.baseMipLevel ||
++       ivci->subresourceRange.levelCount != res->base.b.last_level + 1u ||
++       ivci->subresourceRange.baseArrayLayer || ivci->subresourceRange.aspectMask != VK_IMAGE_ASPECT_COLOR_BIT)
++      return VK_NULL_HANDLE;
++   const struct zink_sampler_state *ss = ctx->sampler_states[shader][slot];
++   struct zink_texture_hook_view v = {
++      .format = ivci->format,
++      .swizzle = {
++         hook_swizzle(ivci->components.r, VK_COMPONENT_SWIZZLE_R),
++         hook_swizzle(ivci->components.g, VK_COMPONENT_SWIZZLE_G),
++         hook_swizzle(ivci->components.b, VK_COMPONENT_SWIZZLE_B),
++         hook_swizzle(ivci->components.a, VK_COMPONENT_SWIZZLE_A),
++      },
++      .clamp = ss ? ss->hook_clamp : 0,
++   };
++   return (VkImageView)(uintptr_t)texture_hooks.sample(texture_hooks.user, res->hook_id, &v);
++}
++
+ ALWAYS_INLINE static bool
+ sampler_surface_needs_clamped(enum pipe_format format)
+ {
+@@ -778,6 +870,13 @@ update_descriptor_state_sampler(struct zink_context *ctx, mesa_shader_stage shad
+          struct zink_surface *surface = get_imageview_for_binding(ctx, shader, type, slot, &format);
+          ctx->di.textures[shader][slot].imageLayout = ctx->blitting ? res->layout : get_layout_for_binding(ctx, res, type, shader == MESA_SHADER_COMPUTE);
+          ctx->di.textures[shader][slot].imageView = surface->image_view;
++         if (unlikely(res->hook_id)) {
++            VkImageView hooked = texture_hook_sample(ctx, shader, slot, res);
++            if (hooked) {
++               ctx->di.textures[shader][slot].imageView = hooked;
++               ctx->di.textures[shader][slot].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
++            }
++         }
+          if (!screen->have_D24_UNORM_S8_UINT &&
+              ctx->sampler_states[shader][slot] && ctx->sampler_states[shader][slot]->sampler_clamped) {
+             struct zink_sampler_state *state = ctx->sampler_states[shader][slot];
+@@ -3050,8 +3149,15 @@ update_res_sampler_layouts(struct zink_context *ctx, struct zink_resource *res)
+    for (unsigned i = 0; find && i < MESA_SHADER_COMPUTE; i++) {
+       u_foreach_bit(slot, res->sampler_binds[i]) {
+          /* only set layout, skip rest of update */
+-         if (ctx->di.descriptor_res[ZINK_DESCRIPTOR_TYPE_SAMPLER_VIEW][i][slot] == res)
+-            ctx->di.textures[i][slot].imageLayout = zink_descriptor_util_image_layout_eval(ctx, res, false);
++         if (ctx->di.descriptor_res[ZINK_DESCRIPTOR_TYPE_SAMPLER_VIEW][i][slot] == res) {
++            if (unlikely(res->hook_id)) {
++               /* (the slot may sample the texture hooks' view, whose layout is its own) */
++               update_descriptor_state_sampler(ctx, i, slot, res);
++               ctx->invalidate_descriptor_state(ctx, i, ZINK_DESCRIPTOR_TYPE_SAMPLER_VIEW, slot, 1);
++            } else {
++               ctx->di.textures[i][slot].imageLayout = zink_descriptor_util_image_layout_eval(ctx, res, false);
++            }
++         }
+          find--;
+          if (!find) break;
+       }
+@@ -4446,6 +4552,95 @@ zink_set_sample_locations(struct pipe_context *pctx, size_t size, const uint8_t
+       memcpy(ctx->sample_locations, locations, size);
+ }
+ 
++/* A texture that left the hooks (drawn into): its bound slots take its own view again */
++static void
++texture_hook_unbind(struct zink_context *ctx, struct zink_resource *res)
++{
++   for (unsigned shader = 0; shader < MESA_SHADER_COMPUTE; shader++) {
++      u_foreach_bit(slot, res->sampler_binds[shader]) {
++         if (ctx->di.descriptor_res[ZINK_DESCRIPTOR_TYPE_SAMPLER_VIEW][shader][slot] != res)
++            continue;
++         update_descriptor_state_sampler(ctx, shader, slot, res);
++         ctx->invalidate_descriptor_state(ctx, shader, ZINK_DESCRIPTOR_TYPE_SAMPLER_VIEW, slot, 1);
++      }
++   }
++}
++
++/* After the frame hook: every bound texture offered to sample again (an image may have been
++ * made, or one gone) */
++static void
++texture_hooks_rebind(struct zink_context *ctx)
++{
++   for (unsigned shader = 0; shader < MESA_SHADER_COMPUTE; shader++) {
++      for (unsigned slot = 0; slot < ctx->di.num_sampler_views[shader]; slot++) {
++         struct zink_resource *res = ctx->di.descriptor_res[ZINK_DESCRIPTOR_TYPE_SAMPLER_VIEW][shader][slot];
++         if (!res || res->obj->is_buffer || !res->hook_id || !ctx->sampler_views[shader][slot])
++            continue;
++         VkImageView before = ctx->di.textures[shader][slot].imageView;
++         update_descriptor_state_sampler(ctx, shader, slot, res);
++         if (ctx->di.textures[shader][slot].imageView != before)
++            ctx->invalidate_descriptor_state(ctx, shader, ZINK_DESCRIPTOR_TYPE_SAMPLER_VIEW, slot, 1);
++      }
++   }
++}
++
++bool
++zink_texture_hook_source(struct pipe_context *pctx, void *r, struct zink_texture_hook_source *out)
++{
++   struct zink_context *ctx = zink_context(pctx);
++   struct zink_screen *screen = zink_screen(pctx->screen);
++   struct zink_resource *res = r;
++   if (!res || !res->obj || res->obj->is_buffer || res->hook_never || !res->hook_id)
++      return false;
++   /* used by this batch, in order: its later writes in this batch are not moved before it */
++   zink_batch_reference_resource_rw(ctx, res, false);
++   res->obj->unordered_read = false;
++   res->obj->unordered_write = false;
++   VkImageLayout layout = zink_descriptor_util_image_layout_eval(ctx, res, true);
++   screen->image_barrier(ctx, res, layout, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
++   out->image = (uint64_t)(uintptr_t)res->obj->image;
++   out->format = res->format;
++   out->layout = res->layout;
++   out->width = res->base.b.width0;
++   out->height = res->base.b.height0;
++   out->levels = res->base.b.last_level + 1;
++   return true;
++}
++
++struct hook_deferred {
++   void (*fn)(void *);
++   void *arg;
++};
++
++void
++zink_texture_hook_defer(struct pipe_context *pctx, void (*fn)(void *), void *arg)
++{
++   struct zink_context *ctx = zink_context(pctx);
++   struct hook_deferred d = { fn, arg };
++   util_dynarray_append(&ctx->bs->hook_defer, d);
++   ctx->bs->has_work = true;
++}
++
++void
++zink_texture_hook_run_deferred(struct zink_batch_state *bs)
++{
++   util_dynarray_foreach(&bs->hook_defer, struct hook_deferred, d)
++      d->fn(d->arg);
++   util_dynarray_clear(&bs->hook_defer);
++}
++
++void
++zink_texture_hook_device(struct pipe_screen *pscreen, struct zink_texture_hook_device *out)
++{
++   struct zink_screen *screen = zink_screen(pscreen);
++   out->get_instance_proc_addr = (void *)screen->vk_GetInstanceProcAddr;
++   out->instance = screen->instance;
++   out->physical_device = screen->pdev;
++   out->device = screen->dev;
++   out->queue_family = screen->gfx_queue;
++   out->float16 = screen->info.feats12.shaderFloat16 || screen->info.shader_float16_int8_feats.shaderFloat16;
++}
++
+ static void
+ zink_flush(struct pipe_context *pctx,
+            struct pipe_fence_handle **pfence,
+@@ -4479,6 +4674,13 @@ zink_flush(struct pipe_context *pctx,
+       ctx->rp_changed |= fbfetch_outputs > 0;
+    }
+ 
++   if ((flags & PIPE_FLUSH_END_OF_FRAME) && !deferred && texture_hooks.frame) {
++      zink_batch_no_rp(ctx);
++      if (texture_hooks.frame(texture_hooks.user, &ctx->base, ctx->bs->cmdbuf))
++         ctx->bs->has_work = true;
++      texture_hooks_rebind(ctx);
++   }
++
+    if (flags & PIPE_FLUSH_END_OF_FRAME) {
+ #if HAVE_RENDERDOC_INTEGRATION
+       p_atomic_inc(&screen->renderdoc_frame);
+diff --git a/src/gallium/drivers/zink/zink_context.h b/src/gallium/drivers/zink/zink_context.h
+index 4945d2c..f6c14b1 100644
+--- a/src/gallium/drivers/zink/zink_context.h
++++ b/src/gallium/drivers/zink/zink_context.h
+@@ -178,6 +178,15 @@ zink_init_vk_sample_locations(struct zink_context *ctx, VkSampleLocationsInfoEXT
+ void
+ zink_batch_rp(struct zink_context *ctx);
+ 
++/* The texture hooks (zink_public.h) */
++extern bool zink_texture_hooks_on;
++void
++zink_texture_hook_write(struct zink_context *ctx, struct zink_resource *res, VkAccessFlags flags);
++void
++zink_texture_hook_released(struct zink_resource *res);
++void
++zink_texture_hook_run_deferred(struct zink_batch_state *bs);
++
+ void
+ zink_batch_no_rp(struct zink_context *ctx);
+ void
+diff --git a/src/gallium/drivers/zink/zink_public.h b/src/gallium/drivers/zink/zink_public.h
+index 9853da1..fbcf65c 100644
+--- a/src/gallium/drivers/zink/zink_public.h
++++ b/src/gallium/drivers/zink/zink_public.h
+@@ -44,6 +44,74 @@ zink_create_screen(struct sw_winsys *winsys, const struct pipe_screen_config *co
+ const char *
+ zink_describe_pipelines(struct pipe_screen *screen);
+ 
++/* Texture hooks, for a texture enhancer linked into the program (a PS5 title's RTE). A hook is
++ * called on the context's driver thread, except released, which comes from whichever thread
++ * frees the texture. Only 2D colour textures of one layer and one sample are offered.
++ *  - written: texels of the texture were written (an upload, a copy or blit into it). Returns the
++ *    hooks' id for it (desc->id, the id it had, or a new one); 0 stops offering it.
++ *  - released: the texture goes, or was drawn into (a render target or a storage image): its id
++ *    is not used again.
++ *  - sample: a draw samples the texture with a view of all its levels from level 0; returns a
++ *    VkImageView (in SHADER_READ_ONLY_OPTIMAL, every level, any size) to sample instead, or 0.
++ *  - frame: the frame's end, outside any render pass; cmdbuf (a VkCommandBuffer) is submitted
++ *    right after, and every binding in it is set again before the next draw. Returns whether
++ *    anything was recorded. After it, every bound texture is offered to sample again. */
++#include <stdbool.h>
++#include <stdint.h>
++
++struct pipe_context;
++
++struct zink_texture_hook_desc {
++   void *res;                 /* the texture, for zink_texture_hook_source */
++   uint32_t id;               /* the hooks' id (0: none yet) */
++   uint32_t width, height, levels;
++   uint32_t format;           /* the image's VkFormat */
++};
++
++struct zink_texture_hook_view {
++   uint32_t format;           /* the view's VkFormat */
++   uint32_t swizzle[4];       /* VkComponentSwizzle of r, g, b, a (never IDENTITY) */
++   uint8_t clamp;             /* bit 0: s clamped (not repeated), bit 1: t */
++};
++
++struct zink_texture_hooks {
++   void *user;
++   uint32_t (*written)(void *user, const struct zink_texture_hook_desc *desc);
++   void (*released)(void *user, uint32_t id);
++   uint64_t (*sample)(void *user, uint32_t id, const struct zink_texture_hook_view *view);
++   bool (*frame)(void *user, struct pipe_context *ctx, void *cmdbuf);
++};
++
++/* Set (or with NULL clear) the hooks: before the first texture is made */
++void
++zink_set_texture_hooks(const struct zink_texture_hooks *hooks);
++
++struct zink_texture_hook_device {
++   void *get_instance_proc_addr;   /* PFN_vkGetInstanceProcAddr */
++   void *instance, *physical_device, *device;
++   uint32_t queue_family;          /* the family cmdbuf is submitted to */
++   bool float16;                   /* shaderFloat16 enabled */
++};
++
++void
++zink_texture_hook_device(struct pipe_screen *screen, struct zink_texture_hook_device *out);
++
++struct zink_texture_hook_source {
++   uint64_t image;            /* VkImage */
++   uint32_t format;           /* VkFormat */
++   uint32_t layout;           /* VkImageLayout: sampled reads by compute shaders are ready */
++   uint32_t width, height, levels;
++};
++
++/* In frame: the texture made ready for compute shaders' sampled reads in cmdbuf, and kept by the
++ * batch; false when it cannot be (no longer a texture) */
++bool
++zink_texture_hook_source(struct pipe_context *ctx, void *res, struct zink_texture_hook_source *out);
++
++/* fn(arg) once the GPU has finished the batch being recorded (and every one before it) */
++void
++zink_texture_hook_defer(struct pipe_context *ctx, void (*fn)(void *), void *arg);
++
+ struct pipe_screen *
+ zink_drm_create_screen(int fd, const struct pipe_screen_config *config, struct renderonly *ro);
+ struct pipe_screen *
+diff --git a/src/gallium/drivers/zink/zink_resource.c b/src/gallium/drivers/zink/zink_resource.c
+index ac6b403..d885086 100644
+--- a/src/gallium/drivers/zink/zink_resource.c
++++ b/src/gallium/drivers/zink/zink_resource.c
+@@ -254,6 +254,8 @@ zink_resource_destroy(struct pipe_screen *pscreen,
+    struct zink_resource *res = zink_resource(pres);
+    /* prevent double-free when unrefing internal surfaces */
+    res->base.b.reference.count = 999;
++   if (res->hook_id)
++      zink_texture_hook_released(res);
+ 
+ #ifdef HAVE_LIBDRM
+    if (res->ro_scanout)
+@@ -3040,6 +3042,8 @@ zink_image_subdata(struct pipe_context *pctx,
+          &region
+       };
+       VKSCR(CopyMemoryToImageEXT)(screen->dev, &copy);
++      if (unlikely(zink_texture_hooks_on))
++         zink_texture_hook_write(zink_context(pctx), res, VK_ACCESS_TRANSFER_WRITE_BIT);
+       if (change_layout && !screen->driver_workarounds.general_layout && screen->can_hic_shader_read &&
+           !pres->last_level && !box->x && !box->y && !box->z &&
+           box->width == pres->width0 && box->height == pres->height0 &&
+diff --git a/src/gallium/drivers/zink/zink_synchronization.cpp b/src/gallium/drivers/zink/zink_synchronization.cpp
+index 6f26602..eecd55e 100644
+--- a/src/gallium/drivers/zink/zink_synchronization.cpp
++++ b/src/gallium/drivers/zink/zink_synchronization.cpp
+@@ -429,6 +429,8 @@ zink_resource_image_barrier(struct zink_context *ctx, struct zink_resource *res,
+    bool is_write = zink_resource_access_is_write(flags);
+    if (is_write && zink_is_swapchain(res))
+       zink_kopper_set_readback_needs_update(res);
++   if (unlikely(zink_texture_hooks_on) && is_write)
++      zink_texture_hook_write(ctx, res, flags);
+    if (!GENERAL && !res->obj->needs_zs_evaluate && !zink_resource_image_needs_barrier(res, new_layout, flags, pipeline) &&
+        (res->queue == zink_screen(ctx->base.screen)->gfx_queue || res->queue == VK_QUEUE_FAMILY_IGNORED))
+       return;
+diff --git a/src/gallium/drivers/zink/zink_types.h b/src/gallium/drivers/zink/zink_types.h
+index 34bcaf6..38edb63 100644
+--- a/src/gallium/drivers/zink/zink_types.h
++++ b/src/gallium/drivers/zink/zink_types.h
+@@ -665,6 +665,7 @@ struct zink_batch_state {
+    struct util_dynarray bindless_releases[2];
+ 
+    struct util_dynarray zombie_samplers;
++   struct util_dynarray hook_defer;   /* the texture hooks' zink_texture_hook_defer: fn, arg pairs */
+ 
+    struct set active_queries; /* zink_query objects which were active at some point in this batch */
+    struct util_dynarray dead_querypools;
+@@ -1273,6 +1274,8 @@ struct zink_resource {
+    struct zink_resource_object *obj;
+    struct zink_resource *transient; //for msrtt without EXT_multisampled_render_to_single_sampled and format view shadowing
+    uint32_t queue;
++   uint32_t hook_id;   /* the texture hooks' id (zink_public.h), 0 none */
++   bool hook_never;    /* not offered to the texture hooks again */
+    union {
+       struct {
+          struct util_range valid_buffer_range;
+@@ -1602,6 +1605,7 @@ struct zink_sampler_state {
+    VkSampler sampler_clamped;
+    bool custom_border_color;
+    bool emulate_nonseamless;
++   uint8_t hook_clamp; /* the texture hooks' clamp bits (zink_public.h) */
+ };
+ 
+ struct zink_bufferview_key {
+diff --git a/src/gallium/frontends/ps5gl/ps5gl.c b/src/gallium/frontends/ps5gl/ps5gl.c
+index a6a431d..c091634 100644
+--- a/src/gallium/frontends/ps5gl/ps5gl.c
++++ b/src/gallium/frontends/ps5gl/ps5gl.c
+@@ -321,6 +321,12 @@ before_flush(void *data)
+       c->st->pipe->flush_resource(c->st->pipe, back);
+ }
+ 
++struct pipe_screen *
++ps5gl_screen(void)
++{
++   return g.base.screen;
++}
++
+ bool
+ ps5gl_swap_buffers(struct ps5gl_surface *s)
+ {
+diff --git a/src/gallium/frontends/ps5gl/ps5gl.h b/src/gallium/frontends/ps5gl/ps5gl.h
+index 6fe52dc..00c0313 100644
+--- a/src/gallium/frontends/ps5gl/ps5gl.h
++++ b/src/gallium/frontends/ps5gl/ps5gl.h
+@@ -59,6 +59,10 @@ bool ps5gl_enable_glthread(struct ps5gl_context *ctx);
+ /* How Zink builds pipelines on this device, in a line for a log (after ps5gl_init) */
+ const char *ps5gl_pipeline_mode(void);
+ 
++/* The Zink screen, for zink_public.h's texture hooks (NULL before ps5gl_init) */
++struct pipe_screen;
++struct pipe_screen *ps5gl_screen(void);
++
+ /* Where the last ps5gl_swap_buffers on this surface spent its time, in nanoseconds: finishing
+  * glthread's queue and flushing the frame, waiting for the GPU to finish the frame before it
+  * (at most one frame is queued), and presenting (which waits for a swapchain image). */
+-- 
+2.43.0
+

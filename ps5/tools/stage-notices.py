@@ -139,6 +139,27 @@ def stage(app, vulkan, mesa_dir):
             source=dict(remote=f"https://www.mpg123.de/download/mpg123-{version}.tar.bz2",
                         revision=f"{version}, SHA-256 {stamp}", dirty=False)))
 
+    # RTE: the texture upscaling (texture_upscale=, src/gfx/rte_zink.cpp), with the trained models and
+    # shaders it carries (its NOTICE lists them; their licences are in its licenses/)
+    rt = ROOT / "vendor/rte"
+    copy(rt / "LICENSE", out / "rte/LICENSE")
+    copy(rt / "NOTICE", out / "rte/NOTICE")
+    copy(rt / "PROVENANCE.md", out / "rte/PROVENANCE.md")
+    for lic in sorted((rt / "licenses").glob("*.txt")):
+        copy(lic, out / f"rte/{lic.name}")
+    copy(rt / "tests/xbrz/License.txt", out / "rte/xBRZ-License.txt")
+    rev, _, remote = revision(rt)
+    parts.append(dict(
+        id="rte", name="RTE by Press5elect (Runtime Texture Enhancement, with parts from OGBox by Press5elect), "
+                       "the texture upscaling (texture_upscale=)",
+        licence="GPL-3.0-or-later with the attribution terms in its NOTICE (keep \"RTE by Press5elect\" and, for "
+                "the parts from OGBox, \"OGBox by Press5elect\"); AMD FidelityFX FSR1 MIT; FSRCNN_Tensorflow's "
+                "models Apache-2.0; Real-ESRGAN's model BSD-3-Clause; xBRZ GPL-3.0",
+        copyright=["Copyright (C) 2026 Press5elect", "Copyright (c) 2021 Advanced Micro Devices, Inc.",
+                   "FSRCNN_Tensorflow: Saafke", "Copyright (c) 2021, Xintao Wang", "xBRZ: Copyright (C) Zenju"],
+        artifacts=["eboot.bin"], texts="licenses/rte/",
+        source=dict(remote=remote, revision=rev, dirty=False)))
+
     mz = ROOT / "vendor/miniz"
     copy(mz / "LICENSE", out / "miniz/LICENSE")
     rev, _, remote = revision(mz)

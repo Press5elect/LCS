@@ -95,6 +95,8 @@ again once, at the first start of this version (the menu's own choices are kept 
 | `draw_distance=F` | The game's draw distance (default: its own, 1.0 on High; above 1 draws farther). |
 | `msaa=N` | Multisample anti-aliasing on the 3D scene, 2, 4 or 8 samples (default 0: off; not yet tried on a console). |
 | `smaa=1` | SMAA (preset High) on the finished picture, menus and HUD included (default 0: off; not yet tried on a console). |
+| `texture_upscale=N` | The game's textures remade at 2x, 4x or 6x on the GPU by RTE (default 0: off; not yet tried on a console). See below. |
+| `texture_filter=NAME` | RTE's filter: `edge-lanczos2` (default), `lanczos3`, `easu`, `easu-rcas`, `fsrcnn`, `esr` (Real-ESRGAN), `xbrz` (pixel art). |
 | `cheats=0` | No Cheats entry in the pause menu (by default it is there). |
 | `profile=1` | Every 600 frames, where each thread's frame time goes: the game's own code and each call it makes. |
 
@@ -104,6 +106,16 @@ and right (or Cross) change it, and Circle closes the panel and saves the choice
 SMAA, the draw distance, texture filtering and the frame rate change at once. MSAA, the 3D
 resolution, the cheats entry, glthread and the performance log take effect at the next start (the
 panel shows those in amber).
+
+Texture upscaling is RTE (Runtime Texture Enhancement, "RTE by Press5elect", with parts from
+"OGBox by Press5elect"), the same library OGBox uses. A texture whose texels stay the same for a
+second and which the game draws with is remade on the GPU, a few a frame, at the chosen factor and
+filter; the game's draws then sample the new image (its mipmaps included) instead. RTE works inside
+Zink's own Vulkan device and command buffer, through texture hooks added to Zink
+(`ps5/patches/mesa/0005`): nothing waits for the GPU, and with upscaling off nothing changes. Images
+are kept within 1 GiB of GPU memory; the oldest go when it is full. Only 2D colour textures are
+upscaled (not render targets or anything the game draws into), and a texture the game samples
+without mipmaps uses only the largest image. Both settings take effect at the next start.
 
 The pause menu has a Cheats entry, after Resume. It opens the game's own cheats page, which the
 release keeps but no menu leads to (its tile has the game's sunglasses icon): Invincibility, three
@@ -142,7 +154,7 @@ pause button. `/data/lcs-ios/settings.txt` takes `glthread=0` (off; on by defaul
 `unsafe_fp=1` (Dynarmic's unsafe FP; off by default, untested on the console), `skip_tap=0`
 ("Tap To Continue" waits for Cross again; by default the game goes straight to the main menu) and
 `resolution=WxH`, `fps=N` (default: the rate the game asks for, 60; `fps=0`: unpaced) and
-`anisotropy=N` (default 16; 1: off), and `render_scale=F`, `msaa=N`, `smaa=1`, `cheats=0` and
+`anisotropy=N` (default 16; 1: off), and `render_scale=F`, `msaa=N`, `smaa=1`, `texture_upscale=N`, `texture_filter=NAME`, `cheats=0` and
 `profile=1` as in the Android build, and the same settings panel (Options and the touch pad;
 without the draw distance, which the iOS game does not have) (its 3D scene is drawn at the display's full resolution). The game's PVRTC textures
 are decoded on the CPU when they load, with AVX2 for the common 4-bit format, and on four threads that
@@ -170,20 +182,21 @@ ps5/tools/make-release-zip.sh vX.Y.Z   # dist/PS5_GTALCS-vX.Y.Z.zip and dist/SHA
 ```
 
 The pins: PS5_Mesa in `ps5/tools/build-mesa.sh`, the payload SDK in `ps5/tools/setup-sdk.sh`,
-Dynarmic, OpenAL Soft, miniz and libmpg123 (a release tarball, checked against its SHA-256) in
+Dynarmic, OpenAL Soft, miniz, RTE and libmpg123 (a release tarball, checked against its SHA-256) in
 `tools/fetch-deps.sh`. The changes each needs for the console
 are in `ps5/patches/<name>/`.
 
 ## Building the PC test build
 
 ```bash
-tools/fetch-deps.sh                      # Dynarmic, OpenAL Soft, miniz and libmpg123 at their pins
+tools/fetch-deps.sh                      # Dynarmic, OpenAL Soft, miniz, RTE and libmpg123 at their pins
 cmake -S . -B build/host -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 ninja -C build/host
 build/host/gtalcs-host --apk GTALCS.apk --obb <folder with main.*.obb and patch.*.obb> \
     --data /tmp/lcs-data --frames 3600 --step-ms 16.667 --shot-every 600 --press 600:0:6
 ```
 
+With `-DLCS_GFX=ps5gl`, `--rte FACTOR[:FILTER]` (e.g. `--rte 4:easu`) turns on texture upscaling.
 `--press FRAME:BUTTON[:FRAMES]` holds a button (0 = A, the game's numbering in `src/game/app.h`).
 The boot log goes to `<data>/boot.log`, screenshots to `<data>/shots/`. `LCS_WAV=file.wav`
 records the sound.

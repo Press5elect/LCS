@@ -3,7 +3,7 @@
 #   ps5gl-archive.sh <mesa build dir> <out dir> [ar]
 # Writes <out>/libps5gl_all.a (every static library on ps5gl-test's link line but the test's own
 # object), <out>/ps5gl.libs (the rest of that line: system libraries, one per line) and
-# <out>/include/ps5gl.h and Mesa's KHR/, GLES2/ and GLES3/ headers.
+# <out>/include/ps5gl.h, zink_public.h and Mesa's KHR/, GLES2/ and GLES3/ headers.
 # Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 set -euo pipefail
 build=$(cd "$1" && pwd)
@@ -29,8 +29,9 @@ rm -f "$out/libps5gl_all.a"
 printf '%s\n' "${libs[@]}" | awk 'NF && !seen[$0]++' > "$out/ps5gl.libs"
 src=$(sed -n "s/^Source dir: //p" "$build/meson-logs/meson-log.txt" | head -1)
 cp "$src/src/gallium/frontends/ps5gl/ps5gl.h" "$out/include/"
+cp "$src/src/gallium/drivers/zink/zink_public.h" "$out/include/"   # the texture hooks (RTE)
 # Khronos' OpenGL ES headers, Mesa's copy (the API ps5gl gives)
-for dir in KHR GLES2 GLES3; do
+for dir in KHR GLES2 GLES3 vulkan vk_video; do   # (vulkan, vk_video: RTE's Vulkan headers)
     rm -rf "${out:?}/include/$dir"
     cp -r "$src/include/$dir" "$out/include/"
 done

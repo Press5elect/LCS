@@ -5,11 +5,13 @@
 # Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-# name, URL, revision: each was upstream's newest when last checked (2026-12-04).
+# name, URL, revision: each was upstream's newest when last checked (2026-12-14).
 deps=(
   "dynarmic https://github.com/azahar-emu/dynarmic a46601580d5512d324104f985b5f0209dc980ddc"
   "miniz https://github.com/richgel999/miniz 347653fb1b4dec254f71cebe3b6ca40fdaeab458"
-  "openal-soft https://github.com/kcat/openal-soft 230f4c35a169ad5dea15b57c4cec83b220bcaf21"
+  "openal-soft https://github.com/kcat/openal-soft 95095b698085511701c9d77b0f2f4df49b2597a8"
+  # RTE (Runtime Texture Enhancement, RTE by Press5elect): the texture upscaling (texture_upscale)
+  "rte https://github.com/Press5elect/RTE d3f971bac14743280e1bac1dc5bb33a3c1f3d49c"
 )
 # name, release tarball, its SHA-256: libraries released as tarballs only (mpg123's trunk is in
 # Subversion), the newest release when last checked (2026-12-04).

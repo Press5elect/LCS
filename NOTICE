@@ -43,6 +43,11 @@ own licences, which are kept as they are; the terms above do not apply to them:
   OpenAL Soft (kcat/openal-soft)   LGPL-2.0-or-later
   libmpg123 (mpg123.de)            LGPL-2.1-or-later (the iOS title's MP3 decoding)
   miniz (richgel999/miniz)         MIT
+  RTE (Press5elect/RTE)            GPL-3.0-or-later with its own attribution terms: keep "RTE by
+                                   Press5elect", and "OGBox by Press5elect" for its parts from OGBox
+                                   (its NOTICE); the texture upscaling. It carries AMD FidelityFX FSR1
+                                   (MIT), FSRCNN_Tensorflow's models (Apache-2.0), Real-ESRGAN's model
+                                   (BSD-3-Clause) and xBRZ (GPL-3.0), as its NOTICE lists
 
 SMAA (src/gfx/smaa/, from iryoku/smaa at 71c806a: the shader and its lookup textures) is the work of
 Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro and Diego Gutierrez, under the MIT

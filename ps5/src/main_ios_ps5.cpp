@@ -25,8 +25,12 @@
 //   smaa=1               SMAA (preset high) on the finished frame (default 0: off; untested on a console)
 //   profile=1            every 600 frames, where each thread's frame time goes (the game's code, each import)
 //   profile=2            the same, and long frames sampled to <data>/frame-samples.txt at quit (frame_probe.h)
+//   texture_upscale=N    the game's textures remade at 2x, 4x or 6x on the GPU by RTE (RTE by Press5elect;
+//                        default 0: off; untested on a console)
+//   texture_filter=NAME  RTE's filter: edge-lanczos2 (default), lanczos3, easu, easu-rcas, fsrcnn, esr, xbrz
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/gfx.h"
+#include "gfx/rte_zink.h"
 #include "core/options.h"
 #include "core/options_items.h"
 #include "gfx/smaa.h"
@@ -214,6 +218,12 @@ int main() {
     if (glthread) LOGI("gfx: glthread %s", gfx::enable_glthread() ? "on" : "not available");
     gl_msaa::request(msaa, gfx::width(), gfx::height());
     gfx::smaa::set_enabled(smaa != 0);
+    {
+        const int up = num("texture_upscale", 0);
+        const std::string filter = settings.count("texture_filter") ? settings["texture_filter"] : "edge-lanczos2";
+        LOGI("settings: texture_upscale=%d texture_filter=%s", up, filter.c_str());
+        if (up) gfx::rte_zink::start(up, filter);
+    }
     g_screen = true;
     status::show("STARTING", -1, {"LOOKING FOR THE GAME"});
 

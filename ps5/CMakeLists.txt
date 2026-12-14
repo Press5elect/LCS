@@ -56,6 +56,10 @@ set(NO_FEATURE_REPORT ON CACHE BOOL "" FORCE)
 add_subdirectory(${VENDOR}/mpg123/ports/cmake mpg123 EXCLUDE_FROM_ALL)
 target_include_directories(libmpg123 INTERFACE $<BUILD_INTERFACE:${VENDOR}/mpg123/src/include>)  # mpg123.h, fmt123.h
 
+# ---- RTE: the texture upscaling (cmake/rte.cmake), with Mesa's Vulkan headers ----------------------
+include(${ROOT}/cmake/rte.cmake)
+lcs_add_rte("${LCS_MESA}/include")
+
 # ---- the title -------------------------------------------------------------------------------------
 add_executable(eboot
   ${ROOT}/src/core/log.cpp
@@ -80,6 +84,7 @@ add_executable(eboot
   ${ROOT}/src/hle/openal.cpp
   ${ROOT}/src/game/app.cpp
   ${ROOT}/src/gfx/gfx_ps5gl.cpp
+  ${ROOT}/src/gfx/rte_zink.cpp
   src/main_ps5.cpp
   src/audio_ps5.cpp
   src/platform.c
@@ -87,7 +92,7 @@ add_executable(eboot
 )
 target_include_directories(eboot PRIVATE ${ROOT}/src src ${LCS_MESA}/include ${PS5_PAYLOAD_SDK}/target/include)
 target_compile_definitions(eboot PRIVATE AL_LIBTYPE_STATIC "LCS_VERSION=\"${LCS_VERSION}\"")
-target_link_libraries(eboot PRIVATE dynarmic miniz OpenAL::OpenAL)
+target_link_libraries(eboot PRIVATE dynarmic miniz OpenAL::OpenAL lcs_rte)
 
 # The link is the console's: tools/link-title.sh gets the objects and every static library CMake
 # resolved, and links them with RADV and ps5gl into the signed eboot.bin of a title folder.
@@ -123,6 +128,7 @@ add_executable(eboot_ios
   ${ROOT}/src/ios/ipa.cpp
   ${ROOT}/src/core/status_screen.cpp
   ${ROOT}/src/gfx/gfx_ps5gl.cpp
+  ${ROOT}/src/gfx/rte_zink.cpp
   src/main_ios_ps5.cpp
   src/audio_ps5.cpp
   src/platform.c
@@ -130,7 +136,7 @@ add_executable(eboot_ios
 )
 target_include_directories(eboot_ios PRIVATE ${ROOT}/src src ${LCS_MESA}/include ${PS5_PAYLOAD_SDK}/target/include)
 target_compile_definitions(eboot_ios PRIVATE AL_LIBTYPE_STATIC "LCS_VERSION=\"${LCS_VERSION}\"")
-target_link_libraries(eboot_ios PRIVATE dynarmic miniz OpenAL::OpenAL libmpg123)
+target_link_libraries(eboot_ios PRIVATE dynarmic miniz OpenAL::OpenAL libmpg123 lcs_rte)
 set_target_properties(eboot_ios PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/link-title.sh)
 
 # One title link at a time: PS5_Vulkan's recipe writes its maps into its own build folder.
