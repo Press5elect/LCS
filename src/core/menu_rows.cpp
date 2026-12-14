@@ -17,7 +17,7 @@ constexpr const char* kPageKey = "LCSP00";
 constexpr const char* kPageName = "Enhancements";
 // The rows on the Enhancements page; the others go on Game Settings
 const char* const kGraphics[] = {"smaa", "msaa", "render_scale", "draw_distance", "anisotropy",
-                                 "texture_upscale", "texture_filter", "fps"};
+                                 "texture_upscale", "texture_filter", "texture_memory", "fps"};
 
 std::uint8_t* screen(std::uint8_t* table, std::uint32_t sc) { return table + sc * kScreen; }
 std::uint8_t* entry(std::uint8_t* table, std::uint32_t sc, std::uint32_t i) {
@@ -78,6 +78,25 @@ bool table_is_known(const std::uint8_t* t) {
     };
     return key(kDisplay, "FEB_DIS") && key(kPage, "FEC_DBG") && key(kGameSettings[0], "GAMSET") &&
            key(kGameSettings[1], "GAMSET") && key(41, "FET_OPT");
+}
+
+int remove_cloud_slots(std::uint8_t* table) {
+    if (!table_is_known(table)) return 0;
+    int removed = 0;
+    for (std::uint32_t sc : {8u, 9u, 26u}) {  // Load Game, Delete Game, Save Game
+        std::uint32_t n = count(table, sc);
+        for (std::uint32_t i = 0; i < n;) {
+            if (!has_key(entry(table, sc, i), "FEM_CSE")) {
+                ++i;
+                continue;
+            }
+            std::memmove(entry(table, sc, i), entry(table, sc, i + 1), (n - i - 1) * kEntry);
+            std::memset(entry(table, sc, n - 1), 0, kEntry);
+            --n;
+            ++removed;
+        }
+    }
+    return removed;
 }
 
 int add_pages(std::uint8_t* table) {

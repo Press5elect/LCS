@@ -87,10 +87,20 @@ public:
     std::atomic<u64> hle_calls{0};
     std::atomic<u64> hle_cycles{0};  // TSC cycles spent in imports (the profile)
     std::unique_ptr<std::atomic<u64>[]> import_cycles;  // the same, per import (svc number)
+    std::unique_ptr<std::atomic<u64>[]> import_calls;   // calls per import while profiling
     u64 reported_cycles = 0;         // hle_cycles at the last profile report
     // This frame's imports (every import is timed; take_frame_imports reads and clears them)
     u64 frame_cycles = 0, frame_longest = 0;
     u32 frame_longest_svc = 0;
+    // This frame's imports one by one (cycles and calls by svc number; the numbers touched, to clear them)
+    std::unique_ptr<u64[]> frame_import_cycles;
+    std::unique_ptr<u32[]> frame_import_calls;
+    std::vector<u32> frame_touched;
+    // Sampled timing of quick imports (see hle::dispatch): 1 in 2^shift calls timed
+    std::unique_ptr<u8[]> import_shift;
+    std::unique_ptr<u8[]> import_blocks;  // 1: a call of it once took over 50 us (never sampled)
+    std::unique_ptr<u16[]> import_timed;
+    std::unique_ptr<u64[]> import_timed_cycles;
 
     void dump(const char* why);
     void trap_return();

@@ -22,7 +22,8 @@ What the loader does differently from the phone:
   every online function of the game (Social Club sign-in and screen, cloud saves, analytics and
   telemetry, the network check) answers "signed out, no network"; and the online menu entries are
   taken out: the "Rockstar Games" tile of the main and pause menus (store, Warehouse and Social
-  Club links) and the Social Club sign-out in the game settings. Links the game still asks to open
+  Club links), the Social Club sign-out in the game settings, and the two "Cloud Not Available"
+  slots of the Load, Save and Delete Game screens. Links the game still asks to open
   are logged, not opened.
 - **Quit** in the game's menu closes the title.
 - **Controls** go through the game's own gamepad support (the numbering its Java side used).
@@ -97,6 +98,7 @@ again once, at the first start of this version (the menu's own choices are kept 
 | `smaa=1` | SMAA (preset High) on the finished picture, menus and HUD included (default 0: off; not yet tried on a console). |
 | `texture_upscale=N` | The game's textures remade at 2x, 4x or 6x on the GPU by RTE (default 0: off; not yet tried on a console). See below. |
 | `texture_filter=NAME` | RTE's filter: `edge-lanczos2` (default), `lanczos3`, `easu`, `easu-rcas`, `fsrcnn`, `esr` (Real-ESRGAN), `xbrz` (pixel art). |
+| `texture_memory=N` | The memory RTE may keep upscaled textures in, in MiB: `1024` (default), `2048`, `3072`, `4096`, or `0` (Auto: half of the free memory over 4 GiB, from 1 to 4 GiB). Past it, the least recently used are let go and remade when seen again. The boot log gives the console's free memory beside it (not yet tried on a console). |
 | `cheats=0` | No Cheats entry in the pause menu (by default it is there). |
 | `menu_settings=0` | These settings not in the game's own Options menu (by default they are there). See below. |
 | `thread_layout=0` | The console places the game's threads as it likes (by default the game's main thread has core 0 to itself and its other threads run elsewhere). See below. |
@@ -160,6 +162,10 @@ runtime, Foundation, UIKit, GLKit, OpenGL ES 2, OpenAL and GameController answer
 (`src/ios/`). It installs beside the Android title; neither touches the other's files.
 The game's MP3 decoding (its bundled libmpg123) is answered by a native libmpg123 1.34.1 linked into
 the title (`src/ios/mpg123_64.cpp`), so the game's ARM copy of it never runs.
+Two hot functions of the game's own zlib 1.2.8 and libpng 1.6.39 (`inflate_fast` and the Paeth
+row filter) run as native code (`src/ios/native_fns.cpp`), after a check that the game's bytes are
+the expected ones; they decode every PNG the menus load (opening the pause menu on the PC: 0.44 s
+of game code, now 0.34 s). The game's files are read through the title's own buffered reader.
 
 Put the game's IPA, from your own copy, in **one** of `/data/lcs-ios/` or `lcs-ios/` on a USB drive
 (`/mnt/usb0/lcs-ios/`, `/mnt/usb1/lcs-ios/`, `/mnt/ext0/lcs-ios/`). The first start unpacks the

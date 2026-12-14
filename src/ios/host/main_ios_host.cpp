@@ -170,6 +170,8 @@ int main(int argc, char** argv) {
         else if (a == "--trace-frames") std::sscanf(next().c_str(), "%d-%d", &trace_first, &trace_last);
         else if (a == "--unsafe-fp") cfg.unsafe_fp = true;
         else if (a == "--recomp") cfg.recomp = true;  // the recompiled code, when the build carries it
+        else if (a == "--no-native") cfg.native_fns = false;          // the game's zlib and libpng code under Dynarmic
+        else if (a == "--native-verify") cfg.native_verify = true;  // each native call checked against the game's code
         else if (a == "--profile") ios::cpu64::set_profiling(true);
         else if (a == "--sample") {
             std::sscanf(next().c_str(), "%d-%d", &sample_first, &sample_last);

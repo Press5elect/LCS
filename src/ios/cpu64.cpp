@@ -213,6 +213,13 @@ Cpu64& Cpu64::current() {
 
 Cpu64::Cpu64() {
     import_cycles.reset(new std::atomic<u64>[kThunks]());
+    import_calls.reset(new std::atomic<u64>[kThunks]());
+    frame_import_cycles.reset(new u64[kThunks]());
+    frame_import_calls.reset(new u32[kThunks]());
+    import_shift.reset(new u8[kThunks]());
+    import_blocks.reset(new u8[kThunks]());
+    import_timed.reset(new u16[kThunks]());
+    import_timed_cycles.reset(new u64[kThunks]());
     errno_addr = mem::heap_calloc(1, 16);
     // Darwin's TSD: TPIDRRO_EL0 points at the slots; slot 0 is the thread itself.
     tsd = mem::heap_calloc(1, 1024 * 8);
@@ -555,6 +562,20 @@ std::string name_of_thunk(gaddr a) {
     return e ? e->name : "";
 }
 
+// TSC cycles in a microsecond: an import whose calls average less is "quick" (measured once)
+static u64 quick_import_cycles() {
+    static const u64 c = [] {
+        using clock = std::chrono::steady_clock;
+        const auto t0 = clock::now();
+        const u64 c0 = __rdtsc();
+        while (clock::now() - t0 < std::chrono::milliseconds(2)) {
+        }
+        const double us = std::chrono::duration<double, std::micro>(clock::now() - t0).count();
+        return u64(double(__rdtsc() - c0) / us);
+    }();
+    return c;
+}
+
 void dispatch(u32 index, Cpu64& cpu) {
     if (index == 0) {
         cpu.trap_return();
@@ -567,23 +588,49 @@ void dispatch(u32 index, Cpu64& cpu) {
         std::abort();
     }
     cpu.last_svc.store(index, std::memory_order_relaxed);
-    cpu.hle_calls.fetch_add(1, std::memory_order_relaxed);
+    cpu.hle_calls.store(cpu.hle_calls.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);  // one writer
     if (e->fn) {
         LOGT("hle: %s(%llx, %llx, %llx, %llx) from %llx", e->name.c_str(), (unsigned long long)cpu.x(0),
              (unsigned long long)cpu.x(1), (unsigned long long)cpu.x(2), (unsigned long long)cpu.x(3),
              (unsigned long long)cpu.lr());
         cpu.in_hle.store(true, std::memory_order_relaxed);
+        if (!cpu.frame_import_calls[index]++) cpu.frame_touched.push_back(index);
+        // Timing costs two TSC reads, which in an import called millions of times (memcpy, strcasecmp,
+        // pthread_self) cost more than the import: one that has proven quick is timed one call in 64 and
+        // counted for all 64 (a stretch of 1024 timed calls decides, again and again). An import sampled
+        // this way can still hide one long call until its next stretch decides; the time it reports
+        // is an estimate.
+        u8& shift = cpu.import_shift[index];
+        if (shift && (cpu.frame_import_calls[index] & ((1u << shift) - 1))) {
+            e->fn(cpu);
+            cpu.in_hle.store(false, std::memory_order_relaxed);
+            return;
+        }
         const u64 t0 = __rdtsc();
         e->fn(cpu);
-        const u64 dt = __rdtsc() - t0;
+        const u64 measured = __rdtsc() - t0;
+        const u8 sampled = shift;
+        const u64 dt = measured << sampled;
+        // an import that ever blocked (a call over 50 us: a contended lock, a wait) is always timed, so
+        // that the frame's longest import is never missed
+        if (measured > 50 * quick_import_cycles()) cpu.import_blocks[index] = 1;
+        if (++cpu.import_timed[index] == 1024) {
+            shift = !cpu.import_blocks[index] && cpu.import_timed_cycles[index] + measured < 1024 * quick_import_cycles() ? 6 : 0;
+            cpu.import_timed[index] = 0;
+            cpu.import_timed_cycles[index] = 0;
+        } else {
+            cpu.import_timed_cycles[index] += measured;
+        }
         cpu.frame_cycles += dt;
-        if (dt > cpu.frame_longest) {
-            cpu.frame_longest = dt;
+        cpu.frame_import_cycles[index] += dt;
+        if (measured > cpu.frame_longest) {
+            cpu.frame_longest = measured;
             cpu.frame_longest_svc = index;
         }
         if (g_profiling) {
             cpu.hle_cycles.fetch_add(dt, std::memory_order_relaxed);
             cpu.import_cycles[index].fetch_add(dt, std::memory_order_relaxed);
+            cpu.import_calls[index].fetch_add(u64(1) << sampled, std::memory_order_relaxed);
         }
         cpu.in_hle.store(false, std::memory_order_relaxed);
         return;
@@ -662,10 +709,26 @@ std::string take_frame_imports(bool describe) {
     if (describe && ms > 100) {
         const double per_ms = double(__rdtsc() - s_tsc0) / ms;
         char b[200];
-        std::snprintf(b, sizeof b, "imports %.1f ms (longest %s %.1f ms)", c.frame_cycles / per_ms,
+        std::snprintf(b, sizeof b, "imports %.1f ms (longest %s %.1f ms", c.frame_cycles / per_ms,
                       c.frame_longest_svc ? import_name(c.frame_longest_svc).c_str() : "-", c.frame_longest / per_ms);
         out = b;
+        // the imports that took the most time in the frame, with their call counts
+        std::vector<u32> by_time = c.frame_touched;
+        std::sort(by_time.begin(), by_time.end(),
+                  [&c](u32 a, u32 b) { return c.frame_import_cycles[a] > c.frame_import_cycles[b]; });
+        for (size_t i = 0; i < by_time.size() && i < 5; ++i) {
+            const u32 n = by_time[i];
+            std::snprintf(b, sizeof b, "%s%s %.1f ms x%u", i ? ", " : "; most: ", import_name(n).c_str(),
+                          c.frame_import_cycles[n] / per_ms, c.frame_import_calls[n]);
+            out += b;
+        }
+        out += ")";
     }
+    for (u32 n : c.frame_touched) {
+        c.frame_import_cycles[n] = 0;
+        c.frame_import_calls[n] = 0;
+    }
+    c.frame_touched.clear();
     c.frame_cycles = c.frame_longest = 0;
     c.frame_longest_svc = 0;
     return out;
@@ -676,6 +739,7 @@ std::string import_name(u32 svc) {
     Entry* e = svc < kThunks ? g_entry_at[svc].load(std::memory_order_acquire) : nullptr;
     return e ? e->name : "?";
 }
+
 
 void report_profile(int frames, int top) {
     // TSC cycles per millisecond, from the time since the last report
@@ -700,8 +764,11 @@ void report_profile(int frames, int top) {
         const double imports = double(total - c->reported_cycles) / per_ms / frames;
         c->reported_cycles = total;
         std::vector<std::pair<u64, u32>> rows;
-        for (u32 i = 1; i < kThunks; ++i)
+        std::vector<u64> calls(kThunks);
+        for (u32 i = 1; i < kThunks; ++i) {
+            calls[i] = c->import_calls[i].exchange(0, std::memory_order_relaxed);
             if (u64 cy = c->import_cycles[i].exchange(0, std::memory_order_relaxed)) rows.push_back({cy, i});
+        }
         if (rows.empty()) continue;  // a thread that called nothing in this stretch
         std::sort(rows.rbegin(), rows.rend());
         std::string list;
@@ -712,12 +779,32 @@ void report_profile(int frames, int top) {
                 Entry* e = g_entry_at[rows[i].second].load(std::memory_order_acquire);
                 name = e ? e->name : "?";
             }
-            char buf[128];
-            std::snprintf(buf, sizeof buf, "%s%s %.2f", i ? ", " : "", name.c_str(), double(rows[i].first) / per_ms / frames);
+            char buf[160];
+            std::snprintf(buf, sizeof buf, "%s%s %.2f x%llu", i ? ", " : "", name.c_str(),
+                          double(rows[i].first) / per_ms / frames, (unsigned long long)calls[rows[i].second]);
             list += buf;
         }
         LOGI("profile %-6s: a frame (%.2f ms): game code %.2f ms, imports %.2f ms (%s)", c->name.c_str(), frame_ms,
              std::max(0.0, frame_ms - imports), imports, list.c_str());
+        std::vector<std::pair<u64, u32>> by_calls;
+        u64 all_calls = 0;
+        for (u32 i = 1; i < kThunks; ++i)
+            if (calls[i]) {
+                by_calls.push_back({calls[i], i});
+                all_calls += calls[i];
+            }
+        std::sort(by_calls.rbegin(), by_calls.rend());
+        std::string most;
+        for (int i = 0; i < top && i < int(by_calls.size()); ++i) {
+            std::string name;
+            {
+                std::lock_guard lk(g_table_lock);
+                Entry* e = g_entry_at[by_calls[i].second].load(std::memory_order_acquire);
+                name = e ? e->name : "?";
+            }
+            most += (i ? ", " : "") + name + " " + std::to_string(by_calls[i].first);
+        }
+        LOGI("profile %-6s: %llu import calls (%s)", c->name.c_str(), (unsigned long long)all_calls, most.c_str());
     }
 }
 

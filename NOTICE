@@ -54,6 +54,11 @@ GPL-3.0-or-later): keep "Crux2 by Press5elect". The thread layout (ps5/src/threa
 follows Crux2's and OGBox's (Press5elect/OGBox, GPL-3.0-or-later): keep "Crux2 by Press5elect" and
 "OGBox by Press5elect".
 
+src/ios/native_fns.cpp holds native versions of two functions from libraries built into the game:
+zlib's inflate_fast (after inffast.c, Copyright (C) 1995-2017 Mark Adler, under the zlib licence) and
+libpng's Paeth row filter (after pngrutil.c of libpng 1.6, under the libpng licence). Both are
+altered from the originals: they read and write the game's memory, for zlib 1.2.8's state layout.
+
 SMAA (src/gfx/smaa/, from iryoku/smaa at 71c806a: the shader and its lookup textures) is the work of
 Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro and Diego Gutierrez, under the MIT
 licence in src/gfx/smaa/LICENSE.txt.

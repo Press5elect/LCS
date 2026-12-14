@@ -32,6 +32,10 @@ constexpr std::uint32_t kDisplay = 6, kPage = 40, kGameSettings[2] = {68, 70};
 // Whether the table (host address of aScreens) is the one these pages are made for
 bool table_is_known(const std::uint8_t* table);
 
+// Takes the cloud-save slots ("Cloud Not Available", key FEM_CSE: slots 8 and 9) out of Load Game,
+// Delete Game and Save Game: there is no cloud on the console. Returns the rows taken out.
+int remove_cloud_slots(std::uint8_t* table);
+
 // Adds the pages; once, after options::init. Returns the rows added.
 int add_pages(std::uint8_t* table);
 

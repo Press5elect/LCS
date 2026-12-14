@@ -63,6 +63,9 @@ inline std::vector<Item> standard_items(const std::map<std::string, std::string>
           {"easu-rcas", "FSR1 EASU + RCAS", "EASU+RCAS"}, {"fsrcnn", "FSRCNN"}, {"esr", "Real-ESRGAN", "ESRGAN"},
           {"xbrz", "xBRZ (pixel art)", "xBRZ"}},
          get("texture_filter", "edge-lanczos2"), false, {}});
+    add({"texture_memory", "Upscaling memory", "The most RTE's images may hold (6x needs more than 1 GiB; Auto: from the memory free).",
+         {{"1024", "1 GiB"}, {"2048", "2 GiB"}, {"3072", "3 GiB"}, {"4096", "4 GiB"}, {"0", "Auto"}}, get("texture_memory", "1024"),
+         false, {}});
     std::vector<Choice> rates = {{"30", "30"}, {"60", "60"}, {"0", "Unlimited"}};
     if (live.default_fps < 0) rates.insert(rates.begin(), {"-1", "Game"});
     add({"fps", "Frame rate", "Frames a second the game runs at (60: what it was made for).", rates,

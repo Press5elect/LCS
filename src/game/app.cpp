@@ -491,6 +491,10 @@ bool boot(const Config& cfg) {
     hle::report_missing();
     go_offline();
     if (cfg.cheats) add_cheats_menu_entry();
+    // No cloud on the console: the save screens' "Cloud Not Available" slots go, whatever the settings say
+    if (const gaddr t = g_game->find("aScreens"))
+        if (const int n = menu_rows::remove_cloud_slots(mem::ptr<u8>(t)))
+            LOGI("app: %d cloud-save rows taken out of Load, Delete and Save Game", n);
     if (cfg.settings_in_menu) patch_settings_menu();
     use_dualsense_glyphs();
     use_console_detail(cfg);

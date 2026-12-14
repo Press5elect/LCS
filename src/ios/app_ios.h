@@ -28,6 +28,8 @@ struct Config {
     bool settings_in_menu = false;
     // The game's code as statically recompiled C (a private build that carries it: ios/recomp)
     bool recomp = false;
+    bool native_fns = true;   // zlib's inflate_fast and libpng's Paeth filter as native code
+    bool native_verify = false;  // ...each call checked against the game's code (the PC host)
 };
 
 bool boot(const Config& cfg);  // on the render thread, with the GL context current

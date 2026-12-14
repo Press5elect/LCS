@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <x86intrin.h>
 
 namespace lcs::stream_stats {
 
@@ -36,19 +37,32 @@ struct Counter {
 inline Counter& textures() { static Counter c; return c; }  // compressed textures decoded on upload
 inline Counter& reads() { static Counter c; return c; }     // file reads (fread, read, pread)
 
+// Nanoseconds per TSC tick, measured once (2 ms). The TSC is read instead of the clock because a
+// timer runs around every file read, two million of them in the game's first load, and a clock read
+// costs several times a TSC read (on the console a clock read can be a system call).
+inline double ns_per_tick() {
+    static const double r = [] {
+        using clock = std::chrono::steady_clock;
+        const auto t0 = clock::now();
+        const std::uint64_t c0 = __rdtsc();
+        while (clock::now() - t0 < std::chrono::milliseconds(2)) {}
+        const double ns = std::chrono::duration<double, std::nano>(clock::now() - t0).count();
+        return ns / double(__rdtsc() - c0);
+    }();
+    return r;
+}
+
 // Times a scope and adds it to a counter
 class Timer {
 public:
-    Timer(Counter& c, std::uint64_t bytes) : c_(c), bytes_(bytes), t0_(std::chrono::steady_clock::now()) {}
+    Timer(Counter& c, std::uint64_t bytes) : c_(c), bytes_(bytes), t0_(__rdtsc()) {}
     void set_bytes(std::uint64_t b) { bytes_ = b; }
-    ~Timer() {
-        c_.add(bytes_, std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0_).count()));
-    }
+    ~Timer() { c_.add(bytes_, std::uint64_t(double(__rdtsc() - t0_) * ns_per_tick())); }
 
 private:
     Counter& c_;
     std::uint64_t bytes_;
-    std::chrono::steady_clock::time_point t0_;
+    std::uint64_t t0_;
 };
 
 // For the frame report: the interval's texture decoding and file reading

@@ -12,8 +12,9 @@ namespace lcs::gfx::rte_zink {
 
 // After gfx::init, before the game's textures: factor 2, 4 or 6 (anything else: off), filter one
 // of RTE's names (edge-lanczos2, lanczos3, easu, easu-rcas, fsrcnn, esr, xbrz). False: off (the
-// reason is in the boot log).
-bool start(int factor, const std::string& filter);
+// reason is in the boot log). budget_mib: the most the images may hold (64 to 4096 MiB; 0: RTE's
+// default, 1024).
+bool start(int factor, const std::string& filter, unsigned budget_mib = 0);
 
 // Before gfx::shutdown: the hooks go (the images are left to the process's end)
 void stop();

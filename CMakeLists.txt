@@ -113,6 +113,7 @@ endif()
 # HLE files register from static constructors: compiled straight into each program.
 set(LCS_IOS_SOURCES
   src/ios/cpu64.cpp
+  src/ios/native_fns.cpp
   src/ios/macho.cpp
   src/ios/objc.cpp
   src/ios/foundation.cpp

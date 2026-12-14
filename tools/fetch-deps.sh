@@ -9,7 +9,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 deps=(
   "dynarmic https://github.com/azahar-emu/dynarmic a46601580d5512d324104f985b5f0209dc980ddc"
   "miniz https://github.com/richgel999/miniz 347653fb1b4dec254f71cebe3b6ca40fdaeab458"
-  "openal-soft https://github.com/kcat/openal-soft 95095b698085511701c9d77b0f2f4df49b2597a8"
+  "openal-soft https://github.com/kcat/openal-soft bc92f7c83bfeb55a65464f628980100b3c73475b"
   # RTE (Runtime Texture Enhancement, RTE by Press5elect): the texture upscaling (texture_upscale)
   "rte https://github.com/Press5elect/RTE d3f971bac14743280e1bac1dc5bb33a3c1f3d49c"
 )

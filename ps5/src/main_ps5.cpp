@@ -26,6 +26,8 @@
 //   texture_upscale=N    the game's textures remade at 2x, 4x or 6x on the GPU by RTE (RTE by Press5elect;
 //                        default 0: off; untested on a console)
 //   texture_filter=NAME  RTE's filter: edge-lanczos2 (default), lanczos3, easu, easu-rcas, fsrcnn, esr, xbrz
+//   texture_memory=N     the most RTE's images may hold, in MiB: 1024 (default), 2048, 3072, 4096, or 0 (Auto:
+//                        half the direct memory free at start less 4 GiB, within 1 to 4 GiB)
 //   menu_settings=0      these settings not in the game's own Options menu (default 1: Display > Enhancements
 //                        and rows of Game Settings); the panel stays either way
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
@@ -47,6 +49,7 @@
 #include "core/thread_hook.h"
 
 #include <ps5platform/fp.h>
+#include "memory_report.h"
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -226,8 +229,10 @@ int main() {
     {
         const int up = num("texture_upscale", 0);
         const std::string filter = settings.count("texture_filter") ? settings["texture_filter"] : "edge-lanczos2";
-        LOGI("settings: texture_upscale=%d texture_filter=%s", up, filter.c_str());
-        if (up) gfx::rte_zink::start(up, filter);
+        const unsigned budget = up ? ps5mem::texture_budget_mib(settings) : 0;
+        LOGI("settings: texture_upscale=%d texture_filter=%s texture_memory=%u MiB", up, filter.c_str(), budget);
+        if (const std::string m = ps5mem::line(); !m.empty()) LOGI("%s", m.c_str());
+        if (up) gfx::rte_zink::start(up, filter, budget);
     }
     app::Config cfg;
     cfg.apk = apk;
@@ -324,6 +329,7 @@ int main() {
             double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             LOGI("%d frames, %.1f fps average; %s", f, f / s, pacer.report().c_str());
             LOGI("%d frames: game %s; %s", f, slow.report().c_str(), stream_stats::report().c_str());
+            if (const std::string m = ps5mem::line(); !m.empty()) LOGI("%s", m.c_str());
             if (profile) cpu::report_profile(600, 8);
         }
         if (now - last_flush > std::chrono::seconds(2)) {

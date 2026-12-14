@@ -109,6 +109,7 @@ add_executable(eboot_ios
   ${ROOT}/src/core/memory.cpp
   ${ROOT}/src/core/cpu.cpp
   ${ROOT}/src/ios/cpu64.cpp
+  ${ROOT}/src/ios/native_fns.cpp
   ${ROOT}/src/ios/macho.cpp
   ${ROOT}/src/ios/objc.cpp
   ${ROOT}/src/ios/foundation.cpp

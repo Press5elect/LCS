@@ -255,7 +255,7 @@ bool on_frame(void*, pipe_context* ctx, void* cmdbuf) {
 
 }  // namespace
 
-bool start(int factor, const std::string& filter) {
+bool start(int factor, const std::string& filter, unsigned budget_mib) {
     if (factor != 2 && factor != 4 && factor != 6) return false;
     pipe_screen* screen = ps5gl_screen();
     if (!screen || g) return false;
@@ -269,6 +269,9 @@ bool start(int factor, const std::string& filter) {
     // frame is made in row bands. Unspread, a console log (test-a797850, 4x Real-ESRGAN) measured
     // 85 to 230 ms of RTE's GPU time in a frame.
     if (st->cfg.algo == rte::Algo::Fsrcnn || st->cfg.algo == rte::Algo::Esr) st->cfg.spread = true;
+    // A console log at 6x (72924522: 4,389 images made and 4,312 evicted by 551 s at 1024 MiB, none
+    // reused) shows 6x's images do not fit RTE's default budget: the setting can give it more.
+    if (budget_mib) st->cfg.budget = std::uint64_t(budget_mib) << 20;
     if (!rte::config_valid(st->cfg)) {
         LOGE("rte: the configuration is not valid: off");
         return false;

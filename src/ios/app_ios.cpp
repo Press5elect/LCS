@@ -14,6 +14,7 @@
 #include "ios/libcxx.h"
 #include "ios/macho.h"
 #include "ios/recomp/runtime.h"
+#include "ios/native_fns.h"
 #include "ios/objc.h"
 #include "ios/uikit.h"
 
@@ -449,6 +450,7 @@ bool boot(const Config& cfg) {
         LOGI("app: %zu data imports given empty blocks: %s", g_unresolved_data.size(), list.c_str());
     }
     if (cfg.recomp && !recomp::init(game)) LOGW("app: the recompiled code is not used; Dynarmic runs everything");
+    if (cfg.native_fns) native::install(game, cfg.native_verify);  // after recomp: it leaves recompiled entries alone
     objc::load_image(game);
 
     auto ex = [&](const char* n) -> u64 {
@@ -496,6 +498,9 @@ bool boot(const Config& cfg) {
     g_quit = cfg.quit;
     quit_from_menu(game);
     use_render_scale(game, cfg.render_scale);
+    // No cloud on the console: the save screens' "Cloud Not Available" slots go, whatever the settings say
+    if (const int n = menu_rows::remove_cloud_slots(static_cast<u8*>(mem::g2h(gaddr(game.to_guest(0x10039800cull))))))
+        LOGI("app: %d cloud-save rows taken out of Load, Delete and Save Game", n);
     if (cfg.settings_in_menu) patch_settings_menu(game);
     g_detail = gaddr(game.to_guest(0x100397390ull));
     if (cfg.skip_tap_to_continue) {
