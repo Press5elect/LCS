@@ -229,8 +229,12 @@ class Emitter:
         self.xs.add(30)
         self.emit(f"X30 = {self.guest(ret)};")
         self.emit(self.SYNC_OUT)
+        got = self.p.stub_got(target)
         if target in self.p.ok_funcs:
             self.emit(f"f_{target:x}(c);")
+        elif got is not None:
+            # an import stub (adrp x16; ldr x16, [x16, #off]; br x16): its pointer, read now
+            self.emit(f"c->x[16] = rc_ld64({self.guest(got)}); rc_call(c, c->x[16]);")
         else:
             self.emit(f"rc_call(c, {self.guest(target)});")
         self.emit(self.SYNC_IN)
@@ -435,19 +439,43 @@ class Emitter:
         if adr is None:
             return None
         base = adr.addr + adr.ops[1][1]
-        _, addt = find(lambda x: x.op == "ADDXri" and R[x.ops[0][1]] == treg)
-        _, adrp = find(lambda x: x.op == "ADRP" and R[x.ops[0][1]] == treg)
+        # the table's address may be set up before a loop: the last writes of treg in the function
+        # before the BR (the switch compares the computed target itself, so a wrong guess can only
+        # leave a target out, never send one to the wrong place)
+        addt = adrp = None
+        for x in reversed(ins[:idx]):
+            if not x.ops or x.ops[0][0] != "r" or R.get(x.ops[0][1]) != treg:
+                continue
+            if addt is None:
+                if x.op != "ADDXri":
+                    return None
+                addt = x
+            elif x.op == "ADRP":
+                adrp = x
+                break
+            else:
+                return None
         if addt is None or adrp is None:
             return None
         table = ((adrp.addr & ~0xFFF) + (adrp.ops[1][1] << 12)) + (addt.ops[2][1] << addt.ops[3][1])
-        _, cmp = find(lambda x: x.op in ("SUBSWri", "SUBSXri") and R[x.ops[0][1]] in ("wzr", "xzr")
-                      and R[x.ops[1][1]][1:] == ireg[1:])
-        if cmp is None:
-            return None
-        n = (cmp.ops[2][1] << cmp.ops[3][1]) + 1
+        kc, cmp = find(lambda x: x.op in ("SUBSWri", "SUBSXri") and R[x.ops[0][1]] in ("wzr", "xzr")
+                       and R[x.ops[1][1]][1:] == ireg[1:])
+        if cmp is not None:
+            # the compare bounds the index only if the index is not written after it
+            for x in win[kc + 1:k2]:
+                if x.ops and x.ops[0][0] == "r" and R.get(x.ops[0][1], "")[1:] == ireg[1:]:
+                    cmp = None
+                    break
+        # the bound: a compare of the index in the window when there is one; otherwise entries up to
+        # the first that leaves the function (extra labels cost nothing: the switch is on the target)
+        bounded = cmp is not None
+        n = (cmp.ops[2][1] << cmp.ops[3][1]) + 1 if bounded else 256
         if n > 4096:
             return None
         raw = self.p.macho.read(table, n * esz)
+        while raw is None and n > 1:
+            n //= 2
+            raw = self.p.macho.read(table, n * esz)
         if raw is None:
             return None
         out = []
@@ -462,8 +490,12 @@ class Emitter:
                 e = struct.unpack_from("<I", raw, 4 * j)[0]
             a = base + 4 * e
             if not self.inside(a):
-                return None
+                if bounded:
+                    return None
+                break
             out.append(a)
+        if not out:
+            return None
         return out
 
     # --- integer ----------------------------------------------------------------------------
@@ -1396,6 +1428,23 @@ class Program:
             k0, k1 = by_addr[s], by_addr.get(e, len(insns))
             self.funcs.append(Fn(s, e, insns[k0:k1]))
         self.ok_funcs = set()
+        self._stubs = {}
+
+    def stub_got(self, a):
+        """The pointer an import stub at a jumps through, or None."""
+        if a in self._stubs:
+            return self._stubs[a]
+        got = None
+        raw = self.macho.read(a, 12)
+        if raw:
+            w0, w1, w2 = struct.unpack("<3I", raw)
+            if (w0 & 0x9F00001F) == 0x90000010 and (w1 & 0xFFC003FF) == 0xF9400210 and w2 == 0xD61F0200:
+                pages = ((w0 >> 29) & 3) | (((w0 >> 5) & 0x7FFFF) << 2)
+                if pages & (1 << 20):
+                    pages -= 1 << 21
+                got = (a & ~0xFFF) + (pages << 12) + ((w1 >> 10) & 0xFFF) * 8
+        self._stubs[a] = got
+        return got
 
 
 def setjmp_users(binary, prog):

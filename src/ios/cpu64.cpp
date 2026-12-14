@@ -98,6 +98,8 @@ struct Cpu64::Level {
     std::unique_ptr<struct Cpu64Callbacks> cb;
     std::unique_ptr<Dynarmic::A64::Jit> jit;
     bool returned = false;
+    rc_ctx* ctx = nullptr;  // recompiled code's registers while it calls an import (hle_from_ctx)
+    u64 ctx_pc = 0;
 };
 
 struct Cpu64Callbacks final : public Dynarmic::A64::UserCallbacks {
@@ -256,27 +258,61 @@ Cpu64::Level& Cpu64::level(int depth) {
     return *levels_[depth];
 }
 
+// While an import runs for recompiled code (hle_from_ctx), the level's registers are that code's
+// register file, not the Jit's.
 u64 Cpu64::x(int i) {
-    auto& j = *levels_[depth_]->jit;
-    return i == 31 ? j.GetSP() : j.GetRegister(size_t(i));
+    Level& lv = *levels_[depth_];
+    if (lv.ctx) return lv.ctx->x[i];
+    return i == 31 ? lv.jit->GetSP() : lv.jit->GetRegister(size_t(i));
 }
 void Cpu64::set_x(int i, u64 v) {
-    auto& j = *levels_[depth_]->jit;
-    if (i == 31) j.SetSP(v);
-    else j.SetRegister(size_t(i), v);
+    Level& lv = *levels_[depth_];
+    if (lv.ctx) lv.ctx->x[i] = v;
+    else if (i == 31) lv.jit->SetSP(v);
+    else lv.jit->SetRegister(size_t(i), v);
 }
-u64 Cpu64::sp() { return levels_[depth_]->jit->GetSP(); }
-u64 Cpu64::pc() { return levels_[depth_]->jit->GetPC(); }
-void Cpu64::jump(u64 target) { levels_[depth_]->jit->SetPC(target); }
+u64 Cpu64::sp() { return x(31); }
+u64 Cpu64::pc() {
+    Level& lv = *levels_[depth_];
+    return lv.ctx ? lv.ctx_pc : lv.jit->GetPC();
+}
+void Cpu64::jump(u64 target) {
+    Level& lv = *levels_[depth_];
+    if (lv.ctx) lv.ctx_pc = target;
+    else lv.jit->SetPC(target);
+}
 
+void Cpu64::get_v(int i, u64& lo, u64& hi) {
+    Level& lv = *levels_[depth_];
+    if (lv.ctx) {
+        lo = lv.ctx->v[i].d[0];
+        hi = lv.ctx->v[i].d[1];
+        return;
+    }
+    auto v = lv.jit->GetVector(size_t(i));
+    lo = v[0];
+    hi = v[1];
+}
+void Cpu64::set_v(int i, u64 lo, u64 hi) {
+    Level& lv = *levels_[depth_];
+    if (lv.ctx) {
+        lv.ctx->v[i].d[0] = lo;
+        lv.ctx->v[i].d[1] = hi;
+    } else {
+        lv.jit->SetVector(size_t(i), {lo, hi});
+    }
+}
 double Cpu64::d(int i) {
-    u64 b = levels_[depth_]->jit->GetVector(size_t(i))[0];
+    u64 lo, hi;
+    get_v(i, lo, hi);
     double v;
-    std::memcpy(&v, &b, 8);
+    std::memcpy(&v, &lo, 8);
     return v;
 }
 float Cpu64::s(int i) {
-    u32 b = u32(levels_[depth_]->jit->GetVector(size_t(i))[0]);
+    u64 lo, hi;
+    get_v(i, lo, hi);
+    const u32 b = u32(lo);
     float v;
     std::memcpy(&v, &b, 4);
     return v;
@@ -284,18 +320,25 @@ float Cpu64::s(int i) {
 void Cpu64::set_d(int i, double v) {
     u64 b;
     std::memcpy(&b, &v, 8);
-    levels_[depth_]->jit->SetVector(size_t(i), {b, 0});
+    set_v(i, b, 0);
 }
 void Cpu64::set_s(int i, float v) {
     u32 b;
     std::memcpy(&b, &v, 4);
-    levels_[depth_]->jit->SetVector(size_t(i), {b, 0});
+    set_v(i, b, 0);
 }
-void Cpu64::set_v(int i, u64 lo, u64 hi) { levels_[depth_]->jit->SetVector(size_t(i), {lo, hi}); }
-void Cpu64::get_v(int i, u64& lo, u64& hi) {
-    auto v = levels_[depth_]->jit->GetVector(size_t(i));
-    lo = v[0];
-    hi = v[1];
+
+u64 Cpu64::hle_from_ctx(u32 index, rc_ctx& c, u64 stay) {
+    Level& lv = *levels_[depth_];
+    rc_ctx* outer = lv.ctx;
+    const u64 outer_pc = lv.ctx_pc;
+    lv.ctx = &c;
+    lv.ctx_pc = stay;
+    hle::dispatch(index, *this);
+    const u64 pc = lv.ctx_pc;
+    lv.ctx = outer;
+    lv.ctx_pc = outer_pc;
+    return pc;
 }
 
 u64 Cpu64::stack_arg(int slot) { return mem::read<u64>(to_g(sp() + u64(slot) * 8, "stack")); }

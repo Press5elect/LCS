@@ -63,28 +63,25 @@ bool stub_target(u64 a, u64& to, u64& x16) {
 void call_any(rc_ctx* c, u64 target) {
     Cpu64& cpu = *static_cast<Cpu64*>(c->cpu);
     for (int hops = 0; hops < 8; ++hops) {
-        if (auto it = g_by_addr.find(u32(target)); it != g_by_addr.end() && !(target >> 32)) {
-            it->second(c);
-            return;
-        }
         if (target >= layout::kThunkBase && target < layout::kThunkBase + layout::kThunkSize) {
             const u32 index = u32(target - layout::kThunkBase) / 8;
             if (index == 0) fail(c, "a call to the return trap", target, 0);
             constexpr u64 kStay = 0xFFFFFFF0;
+            u64 pc;
             {
                 HostFp fp;
-                cpu.load_ctx(*c);
-                // hle functions continue elsewhere with Cpu64::jump (objc_msgSend's tail call)
-                cpu.jump(kStay);
-                hle::dispatch(index, cpu);
-                cpu.save_ctx(*c);
+                // imports continue elsewhere with Cpu64::jump (objc_msgSend's tail call)
+                pc = cpu.hle_from_ctx(index, *c, kStay);
             }
-            const u64 pc = cpu.jit_pc();
             if (pc == kStay) return;
             if (hle::name_of_thunk(gaddr(target)).find("longjmp") != std::string::npos)
                 fail(c, "longjmp out of recompiled code", target, pc);
             target = pc;  // the import's tail call: same return address
             continue;
+        }
+        if (auto it = g_by_addr.find(u32(target)); it != g_by_addr.end() && !(target >> 32)) {
+            it->second(c);
+            return;
         }
         u64 to, x16;
         if (stub_target(target, to, x16)) {

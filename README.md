@@ -189,6 +189,27 @@ Rockstar's "play gate" before a new game is answered offline (passed). As in the
 are taken out. Not yet done: the intro video (skipped), CoreGraphics text
 for the few screens that draw with it. Not yet run on a console.
 
+### Recompiled game code (iOS build, private builds only)
+
+`tools/recomp64` turns the iOS game's arm64 functions into C ahead of time (99.4% of its
+instructions; the rest stays on Dynarmic), from the player's own copy of the game:
+
+```bash
+python3 tools/recomp64/decode.py <Payload/lcs.app/lcs> <work>/insns.pkl
+python3 tools/recomp64/recomp64.py <Payload/lcs.app/lcs> <work>/insns.pkl <work>/out --slide=-0xFEFA8000
+cp src/ios/recomp/rt.h <work>/out/
+cmake -S . -B <work>/build -DLCS_RECOMP_DIR=<work>/out
+```
+
+The output is the game's code: it stays outside the repository, and a build made with it must
+never be published. Such a build shows the setting "Recompiled game code" (`recomp`, default
+off); it checks that the code matches the game before using it. `tests/recomp/difftest.cpp`
+compares each instruction form against Dynarmic from random states (4,208 forms, 1,000 states
+each: all equal, save a test-only case at the top of the address space). On the PC, the route
+from the title into the city ran through with the recompiled code, and the game thread's own
+time was the same as Dynarmic's (3.3 ms a frame in the city): Dynarmic is already close to
+native for this code, and the frame's time is in the GL calls. Not tried on a console.
+
 ## Building the PS5 build
 
 Beside this checkout: `PS5_Vulkan` (its RADV link recipe, native tool and `libc.prx`, set up with

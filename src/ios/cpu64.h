@@ -102,6 +102,9 @@ public:
     void load_ctx(const rc_ctx& c);
     u64 jit_pc();
     void run_ctx(rc_ctx& c, u64 pc);
+    // Runs import `index` on recompiled code's registers; returns where it continues (`stay`:
+    // back to the caller, otherwise the import's tail call)
+    u64 hle_from_ctx(u32 index, rc_ctx& c, u64 stay);
     int depth() const { return depth_; }
     ~Cpu64();
 
