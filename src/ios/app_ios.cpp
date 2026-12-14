@@ -13,6 +13,7 @@
 #include "ios/hle64.h"
 #include "ios/libcxx.h"
 #include "ios/macho.h"
+#include "ios/recomp/runtime.h"
 #include "ios/objc.h"
 #include "ios/uikit.h"
 
@@ -447,6 +448,7 @@ bool boot(const Config& cfg) {
         for (auto& n : g_unresolved_data) list += n + " ";
         LOGI("app: %zu data imports given empty blocks: %s", g_unresolved_data.size(), list.c_str());
     }
+    if (cfg.recomp && !recomp::init(game)) LOGW("app: the recompiled code is not used; Dynarmic runs everything");
     objc::load_image(game);
 
     auto ex = [&](const char* n) -> u64 {

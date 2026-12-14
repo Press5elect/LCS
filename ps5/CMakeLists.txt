@@ -143,6 +143,8 @@ add_executable(eboot_ios
 target_include_directories(eboot_ios PRIVATE ${ROOT}/src src ${LCS_MESA}/include ${PS5_PAYLOAD_SDK}/target/include)
 target_compile_definitions(eboot_ios PRIVATE AL_LIBTYPE_STATIC "LCS_VERSION=\"${LCS_VERSION}\"")
 target_link_libraries(eboot_ios PRIVATE dynarmic miniz OpenAL::OpenAL libmpg123 lcs_rte)
+include(${ROOT}/cmake/recomp.cmake)
+lcs_add_recomp(eboot_ios ${ROOT})
 set_target_properties(eboot_ios PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/link-title.sh)
 
 # One title link at a time: PS5_Vulkan's recipe writes its maps into its own build folder.

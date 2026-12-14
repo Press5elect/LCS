@@ -35,6 +35,7 @@
 #include "gfx/rte_zink.h"
 #include "core/options.h"
 #include "core/options_items.h"
+#include "ios/recomp/runtime.h"
 #include "gfx/smaa.h"
 #include "hle/gl_msaa.h"
 #include "core/log.h"
@@ -274,6 +275,7 @@ int main() {
     cfg.cheats = flag("cheats", true);
     cfg.settings_in_menu = flag("menu_settings", true);
     cfg.render_scale = render_scale;
+    cfg.recomp = flag("recomp", false) && ios::recomp::built_in();
     // Quit Game, Yes: the shell closes the title (never exit(): see platform.c)
     cfg.quit = [data] {
         frame_probe::write(data + "/frame-samples.txt");
@@ -319,6 +321,7 @@ int main() {
         live.anisotropy = [](int a) { ios::gl::set_anisotropy(a); };
         live.fps = [](int n) { s_fps.store(n); };
         live.default_fps = -1;
+        live.recomp = ios::recomp::built_in();
         options::init(data + "/settings.txt", options::standard_items(settings, live));
         ios::app::add_settings_rows();
     }

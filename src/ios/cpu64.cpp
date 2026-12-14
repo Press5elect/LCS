@@ -5,6 +5,8 @@
 #include <x86intrin.h>
 
 #include "core/log.h"
+#include "ios/recomp/rt.h"
+#include "ios/recomp/runtime.h"
 
 #include <dynarmic/interface/A64/a64.h>
 #include <dynarmic/interface/A64/config.h>
@@ -159,7 +161,10 @@ struct Cpu64Callbacks final : public Dynarmic::A64::UserCallbacks {
         cpu->dump("unsupported instruction");
         std::abort();
     }
-    void CallSVC(std::uint32_t swi) override { hle::dispatch(swi, *cpu); }
+    void CallSVC(std::uint32_t swi) override {
+        if (swi >= recomp::kSvcBase) recomp::enter(swi - recomp::kSvcBase, *cpu);
+        else hle::dispatch(swi, *cpu);
+    }
     void ExceptionRaised(VAddr pc, Dynarmic::A64::Exception e) override {
         using E = Dynarmic::A64::Exception;
         switch (e) {
@@ -387,6 +392,54 @@ void Cpu64::dump(const char* why) {
         fp = next;
     }
     LOGE("  lr %llx, frames:%s", (unsigned long long)r[30], chain.c_str());
+}
+
+void Cpu64::save_ctx(rc_ctx& c) {
+    auto& j = *levels_[depth_]->jit;
+    auto r = j.GetRegisters();
+    std::memcpy(c.x, r.data(), 31 * 8);
+    c.x[31] = j.GetSP();
+    for (size_t i = 0; i < 32; ++i) {
+        auto v = j.GetVector(i);
+        c.v[i].d[0] = v[0];
+        c.v[i].d[1] = v[1];
+    }
+    rc_nzcv(&c.fl, j.GetPstate() >> 28);
+    c.fpcr = j.GetFpcr();
+    c.fpsr = j.GetFpsr();
+}
+
+void Cpu64::load_ctx(const rc_ctx& c) {
+    auto& j = *levels_[depth_]->jit;
+    std::array<std::uint64_t, 31> r;
+    std::memcpy(r.data(), c.x, 31 * 8);
+    j.SetRegisters(r);
+    j.SetSP(c.x[31]);
+    for (size_t i = 0; i < 32; ++i) j.SetVector(i, {c.v[i].d[0], c.v[i].d[1]});
+    j.SetPstate(u32(c.fl.n) << 31 | u32(c.fl.z) << 30 | u32(c.fl.c) << 29 | u32(c.fl.vf) << 28);
+    j.SetFpcr(c.fpcr);
+    j.SetFpsr(c.fpsr);
+}
+
+u64 Cpu64::jit_pc() { return levels_[depth_]->jit->GetPC(); }
+
+void Cpu64::run_ctx(rc_ctx& c, u64 pc) {
+    const u64 ret = c.x[30];
+    int depth = ++depth_;
+    Level& lv = level(depth);
+    rc_ctx in = c;
+    in.x[30] = layout::kThunkBase;  // thunk 0: the return trap
+    load_ctx(in);
+    lv.jit->SetPC(pc);
+    lv.jit->ClearExclusiveState();
+    lv.returned = false;
+    while (!lv.returned) {
+        lv.jit->ClearHalt();
+        lv.jit->Run();
+    }
+    save_ctx(c);
+    c.x[30] = ret;
+    --depth_;
 }
 
 void Cpu64::trap_return() {

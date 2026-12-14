@@ -26,6 +26,8 @@ struct Config {
     // The title's settings as pages of the game's own Options menu (add_settings_rows, once the
     // settings are read); the quick-settings panel stays
     bool settings_in_menu = false;
+    // The game's code as statically recompiled C (a private build that carries it: ios/recomp)
+    bool recomp = false;
 };
 
 bool boot(const Config& cfg);  // on the render thread, with the GL context current

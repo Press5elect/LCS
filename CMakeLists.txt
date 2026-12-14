@@ -138,6 +138,8 @@ set(LCS_IOS_SOURCES
 )
 add_executable(gtalcs-ios-host ${LCS_IOS_SOURCES} src/ios/host/main_ios_host.cpp src/host/audio_host.cpp)
 target_include_directories(gtalcs-ios-host PRIVATE src)
+include(cmake/recomp.cmake)
+lcs_add_recomp(gtalcs-ios-host ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(gtalcs-ios-host PRIVATE lcs_core miniz OpenAL::OpenAL libmpg123 pthread)
 target_compile_definitions(gtalcs-ios-host PRIVATE AL_LIBTYPE_STATIC)
 if(LCS_GFX STREQUAL "ps5gl")

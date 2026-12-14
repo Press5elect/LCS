@@ -19,6 +19,7 @@ struct Live {
     std::function<void(int)> anisotropy;
     std::function<void(int)> fps;
     int default_fps = 60;  // the iOS title: -1, the rate the game asks for
+    bool recomp = false;   // the build carries the game's code recompiled (iOS, private builds)
 };
 
 // settings: settings.txt as read at start
@@ -75,6 +76,9 @@ inline std::vector<Item> standard_items(const std::map<std::string, std::string>
          get("glthread", "1"), false, {}});
     add({"thread_layout", "Game thread on its own core", "The game's main thread alone on core 0, its other threads elsewhere (as OGBox and Crux2 do).",
          on_off, get("thread_layout", "1"), false, {}});
+    if (live.recomp)
+        add({"recomp", "Recompiled game code", "The game's code as native code made ahead of time, instead of translated while it runs (testing).",
+             on_off, get("recomp", "0"), false, {}});
     add({"profile", "Performance log", "Every 600 frames, where each thread's time goes, in the boot log.", on_off,
          get("profile", "0"), false, {}});
     return items;

@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+struct rc_ctx;  // src/ios/recomp/rt.h: the register file of the recompiled code
+
 namespace lcs::ios {
 
 class Cpu64;
@@ -92,6 +94,14 @@ public:
 
     void dump(const char* why);
     void trap_return();
+
+    // For the recompiled code (src/ios/recomp/runtime.cpp): the current level's registers to and
+    // from a register file, its pc, and a nested Dynarmic run of guest code from a whole register
+    // file (returning when that code returns; x30 comes back as it went in).
+    void save_ctx(rc_ctx& c);
+    void load_ctx(const rc_ctx& c);
+    u64 jit_pc();
+    void run_ctx(rc_ctx& c, u64 pc);
     int depth() const { return depth_; }
     ~Cpu64();
 
