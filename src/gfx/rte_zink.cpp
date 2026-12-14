@@ -263,6 +263,12 @@ bool start(int factor, const std::string& filter) {
     st->cfg.factor = unsigned(factor);
     if (!filter.empty() && !rte::config_set(st->cfg, "algo", filter.c_str()))
         LOGW("rte: no filter \"%s\": %s", filter.c_str(), "the default (edge-lanczos2)");
+    // The networks (FSRCNN, Real-ESRGAN) spread over frames, as OGBox (its default) and Crux2 run
+    // them on the console: each texture gets the edge filter's image at once, the network's later
+    // in its place within spreadMs (2 ms) of GPU time a frame, and a first image too large for a
+    // frame is made in row bands. Unspread, a console log (test-a797850, 4x Real-ESRGAN) measured
+    // 85 to 230 ms of RTE's GPU time in a frame.
+    if (st->cfg.algo == rte::Algo::Fsrcnn || st->cfg.algo == rte::Algo::Esr) st->cfg.spread = true;
     if (!rte::config_valid(st->cfg)) {
         LOGE("rte: the configuration is not valid: off");
         return false;
@@ -316,8 +322,9 @@ bool start(int factor, const std::string& filter) {
     static const zink_texture_hooks hooks = {nullptr, &on_written, &on_released, &on_sample, &on_frame};
     g = st.release();
     zink_set_texture_hooks(&hooks);
-    LOGI("rte: RTE by Press5elect on, %dx, filter %s, budget %llu MiB", factor,
-         filter.empty() ? "edge-lanczos2" : filter.c_str(), static_cast<unsigned long long>(g->cfg.budget >> 20));
+    LOGI("rte: RTE by Press5elect on, %dx, filter %s, budget %llu MiB, %s", factor,
+         filter.empty() ? "edge-lanczos2" : filter.c_str(), static_cast<unsigned long long>(g->cfg.budget >> 20),
+         g->cfg.spread ? "spread over frames (edge filter first, the network within 2 ms of GPU time a frame)" : "one recording");
     return true;
 }
 
