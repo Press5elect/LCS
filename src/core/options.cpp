@@ -4,6 +4,7 @@
 
 #include "core/log.h"
 
+#include <vector>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -224,13 +225,30 @@ std::string label(int row) {
     return l;
 }
 
+// The game's menu draws a row's label from the left and its value from the right on one line, in
+// fonts about 26 and 33 pixels a character wide on its 1920-pixel layout, between x 666 and 1850: a
+// value longer than the room its label leaves ran into the label (the console, "FSR1 EASU + RCAS
+// (RESTART)" over "Upscaling Filter"). So the longest of these that fits: the choice's text, its
+// shorter menu text, each with "(restart)" while the change waits for the next start, then the
+// shorter text alone (the panel still says which changes wait).
 std::string value(int row) {
     std::lock_guard lk(g_lock);
     if (row < 0 || row >= int(g.items.size())) return {};
     const Item& it = g.items[size_t(row)];
     const int c = g.index[size_t(row)];
-    std::string v = c >= 0 ? it.choices[size_t(c)].text : it.value;
-    if (!it.live && it.value != g.at_start[size_t(row)]) v += " (restart)";
+    const std::string full = c >= 0 ? it.choices[size_t(c)].text : it.value;
+    const std::string brief = c >= 0 && !it.choices[size_t(c)].menu.empty() ? it.choices[size_t(c)].menu : full;
+    const bool restart = !it.live && it.value != g.at_start[size_t(row)];
+    const int room = (1850 - 666 - 48 - 26 * int(it.label.size())) / 33;
+    std::vector<std::string> tries;
+    if (restart) tries = {full + " (restart)", brief + " (restart)", brief};
+    else tries = {full, brief};
+    std::string v = tries.back();
+    for (const auto& t : tries)
+        if (int(t.size()) <= room) {
+            v = t;
+            break;
+        }
     for (char& ch : v)
         if (ch >= 'a' && ch <= 'z') ch = char(ch - 'a' + 'A');
     return v;

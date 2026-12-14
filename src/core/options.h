@@ -19,6 +19,7 @@ namespace lcs::options {
 struct Choice {
     std::string value;  // as settings.txt has it
     std::string text;   // as the panel shows it
+    std::string menu;   // shorter, for the game's menu when `text` would not fit beside the label (empty: text)
 };
 
 struct Item {
@@ -69,7 +70,7 @@ View view();
 int count();
 std::string key(int row);    // the settings.txt key
 std::string label(int row);
-std::string value(int row);  // the choice's text, with "(restart)" when it waits for the next start
+std::string value(int row);  // the choice's text, with "(restart)" when it waits for the next start, fitted beside the label
 void step(int row, int dir);
 void save_if_changed();      // settings.txt, two seconds after the last change (the panel saves on closing)
 

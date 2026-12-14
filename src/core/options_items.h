@@ -58,8 +58,9 @@ inline std::vector<Item> standard_items(const std::map<std::string, std::string>
     add({"texture_upscale", "Texture upscaling", "RTE by Press5elect: the game's textures remade at 2x, 4x or 6x on the GPU.",
          {{"0", "Off"}, {"2", "2x"}, {"4", "4x"}, {"6", "6x"}}, get("texture_upscale", "0"), false, {}});
     add({"texture_filter", "Upscaling filter", "How RTE remakes the textures (Texture upscaling on).",
-         {{"edge-lanczos2", "Edge Lanczos-2"}, {"lanczos3", "Lanczos-3"}, {"easu", "FSR1 EASU"}, {"easu-rcas", "FSR1 EASU + RCAS"},
-          {"fsrcnn", "FSRCNN"}, {"esr", "Real-ESRGAN"}, {"xbrz", "xBRZ (pixel art)"}},
+         {{"edge-lanczos2", "Edge Lanczos-2", "Edge L2"}, {"lanczos3", "Lanczos-3"}, {"easu", "FSR1 EASU", "EASU"},
+          {"easu-rcas", "FSR1 EASU + RCAS", "EASU+RCAS"}, {"fsrcnn", "FSRCNN"}, {"esr", "Real-ESRGAN", "ESRGAN"},
+          {"xbrz", "xBRZ (pixel art)", "xBRZ"}},
          get("texture_filter", "edge-lanczos2"), false, {}});
     std::vector<Choice> rates = {{"30", "30"}, {"60", "60"}, {"0", "Unlimited"}};
     if (live.default_fps < 0) rates.insert(rates.begin(), {"-1", "Game"});
