@@ -75,6 +75,8 @@ inline std::vector<Item> standard_items(const std::map<std::string, std::string>
          on_off, get("cheats", "1"), false, {}});
     add({"menu_settings", "Settings in the game's menu", "These settings also in the game's Options menu: Display > Enhancements, and Game Settings.",
          on_off, get("menu_settings", "1"), false, {}});
+    add({"renderer", "Renderer", "How the game's OpenGL ES is drawn: Mesa's GL on Zink, or the title's own on Vulkan 1.4 (testing).",
+         {{"zink", "Zink"}, {"vulkan", "Vulkan 1.4"}}, get("renderer", "zink"), false, {}});
     add({"glthread", "GL on its own thread", "Mesa's glthread: the game's GL calls run beside the game.", on_off,
          get("glthread", "1"), false, {}});
     add({"thread_layout", "Game thread on its own core", "The game's main thread alone on core 0, its other threads elsewhere (as OGBox and Crux2 do).",

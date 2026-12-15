@@ -99,7 +99,7 @@ again once, at the first start of this version (the menu's own choices are kept 
 | `texture_upscale=N` | The game's textures remade at 2x, 4x or 6x on the GPU by RTE (default 0: off; not yet tried on a console). See below. |
 | `texture_filter=NAME` | RTE's filter: `edge-lanczos2` (default), `lanczos3`, `easu`, `easu-rcas`, `fsrcnn`, `esr` (Real-ESRGAN), `xbrz` (pixel art). |
 | `texture_memory=N` | The memory RTE may keep upscaled textures in, in MiB: `1024` (default), `2048`, `3072`, `4096`, or `0` (Auto: half of the free memory over 4 GiB, from 1 to 4 GiB). Past it, the least recently used are let go and remade when seen again. The boot log gives the console's free memory beside it (not yet tried on a console). |
-| `renderer=vulkan` | The game's OpenGL ES carried out by the title's own renderer on Vulkan 1.4 (RADV), with no GL driver in between, instead of Mesa's GL on Zink (default `zink`). Not yet tried on a console; texture upscaling and glthread are not available with it yet. |
+| `renderer=vulkan` | The game's OpenGL ES carried out by the title's own renderer on Vulkan 1.4 (RADV), with no GL driver in between, instead of Mesa's GL on Zink (default `zink`; also Options > Display > Enhancements > Renderer, from the next start). Not yet tried on a console; texture upscaling and glthread are not available with it yet. |
 | `cheats=0` | No Cheats entry in the pause menu (by default it is there). |
 | `menu_settings=0` | These settings not in the game's own Options menu (by default they are there). See below. |
 | `thread_layout=0` | The console places the game's threads as it likes (by default the game's main thread has core 0 to itself and its other threads run elsewhere). See below. |

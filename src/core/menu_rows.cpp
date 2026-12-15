@@ -17,7 +17,7 @@ constexpr const char* kPageKey = "LCSP00";
 constexpr const char* kPageName = "Enhancements";
 // The rows on the Enhancements page; the others go on Game Settings
 const char* const kGraphics[] = {"smaa", "msaa", "render_scale", "draw_distance", "anisotropy",
-                                 "texture_upscale", "texture_filter", "texture_memory", "fps"};
+                                 "texture_upscale", "texture_filter", "texture_memory", "fps", "renderer"};
 
 std::uint8_t* screen(std::uint8_t* table, std::uint32_t sc) { return table + sc * kScreen; }
 std::uint8_t* entry(std::uint8_t* table, std::uint32_t sc, std::uint32_t i) {
