@@ -96,6 +96,8 @@ add_executable(eboot
 target_include_directories(eboot PRIVATE ${ROOT}/src src ${LCS_MESA}/include ${PS5_PAYLOAD_SDK}/target/include)
 target_compile_definitions(eboot PRIVATE AL_LIBTYPE_STATIC "LCS_VERSION=\"${LCS_VERSION}\"")
 target_link_libraries(eboot PRIVATE dynarmic miniz OpenAL::OpenAL lcs_rte)
+include(${ROOT}/cmake/vkr.cmake)
+lcs_add_vkr(eboot "${LCS_MESA}/include")
 
 # The link is the console's: tools/link-title.sh gets the objects and every static library CMake
 # resolved, and links them with RADV and ps5gl into the signed eboot.bin of a title folder.
@@ -144,6 +146,7 @@ add_executable(eboot_ios
 target_include_directories(eboot_ios PRIVATE ${ROOT}/src src ${LCS_MESA}/include ${PS5_PAYLOAD_SDK}/target/include)
 target_compile_definitions(eboot_ios PRIVATE AL_LIBTYPE_STATIC "LCS_VERSION=\"${LCS_VERSION}\"")
 target_link_libraries(eboot_ios PRIVATE dynarmic miniz OpenAL::OpenAL libmpg123 lcs_rte)
+lcs_add_vkr(eboot_ios "${LCS_MESA}/include")
 include(${ROOT}/cmake/recomp.cmake)
 lcs_add_recomp(eboot_ios ${ROOT})
 set_target_properties(eboot_ios PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/link-title.sh)

@@ -137,7 +137,7 @@ int main(int argc, char** argv) {
     std::string data = "./lcs-ios-data";
     std::set<int> shot_at;
     int frames = 600, shot_every = 0, msaa = 0, smaa = 0, sample_first = 0, sample_last = -1;
-    std::string rte;  // --rte
+    std::string rte, renderer = "zink";  // --rte
     std::string sample_file;
     int pace_fps = 0;
     int trace_first = 0, trace_last = -1;  // --trace-frames FIRST-LAST: the import trace for those frames only
@@ -180,6 +180,7 @@ int main(int argc, char** argv) {
         else if (a == "--msaa") msaa = std::atoi(next().c_str());
         else if (a == "--smaa") smaa = 1;
         else if (a == "--rte") rte = next();  // FACTOR[:FILTER], e.g. 4:easu (the ps5gl build)
+        else if (a == "--renderer") renderer = next();  // zink or vulkan (the ps5gl build)
         else if (a == "--render-scale") cfg.render_scale = std::strtof(next().c_str(), nullptr);
         else if (a == "--no-cheats") cfg.cheats = false;
         else if (a == "--menu-settings") cfg.settings_in_menu = true;  // the settings as pages of the game's menu
@@ -193,11 +194,12 @@ int main(int argc, char** argv) {
     cfg.home_dir = data + "/home";
     log::open((data + "/boot.log").c_str());
     LOGI("PS5_GTALCS iOS host build, %dx%d", cfg.width, cfg.height);
+    gfx::select_backend(renderer == "vulkan" ? gfx::Backend::vulkan : gfx::Backend::zink);
     if (!gfx::init(cfg.width, cfg.height)) return 1;
     gl_msaa::request(msaa, gfx::width(), gfx::height());
     gfx::smaa::set_enabled(smaa != 0);
 #ifdef LCS_RTE
-    if (!rte.empty()) {
+    if (!rte.empty() && renderer != "vulkan") {
         const auto colon = rte.find(':');
         gfx::rte_zink::start(std::atoi(rte.c_str()), colon == std::string::npos ? "" : rte.substr(colon + 1));
     }

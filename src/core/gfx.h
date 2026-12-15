@@ -9,6 +9,12 @@ namespace lcs::gfx {
 
 using Context = void*;
 
+// Which renderer carries out the game's OpenGL ES (chosen before init; the PC's EGL build has one):
+// zink: Mesa's GL on Zink on Vulkan; vulkan: the title's own GLES on Vulkan 1.4 (src/gfx/vk).
+enum class Backend { zink, vulkan };
+void select_backend(Backend b);
+Backend backend();
+
 // Creates the main context and the default framebuffer (width x height), current on the caller.
 bool init(int width, int height);
 void shutdown();

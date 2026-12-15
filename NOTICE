@@ -48,6 +48,11 @@ own licences, which are kept as they are; the terms above do not apply to them:
                                    (its NOTICE); the texture upscaling. It carries AMD FidelityFX FSR1
                                    (MIT), FSRCNN_Tensorflow's models (Apache-2.0), Real-ESRGAN's model
                                    (BSD-3-Clause) and xBRZ (GPL-3.0), as its NOTICE lists
+  glslang (KhronosGroup/glslang)   BSD-3-Clause, BSD-2-Clause, MIT, Apache-2.0 and GPL-3.0-or-later
+                                   with the Bison exception, as its LICENSE.txt lists (the Vulkan
+                                   renderer's shader compiler, renderer=vulkan)
+  Vulkan Memory Allocator (GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator)   MIT (the Vulkan
+                                   renderer's memory)
 
 The console's clock (ps5/src/ps5_clock.c and .h, tests/clock/) is from Crux2 (Press5elect/Crux2,
 GPL-3.0-or-later): keep "Crux2 by Press5elect". The thread layout (ps5/src/thread_layout.c and .h)

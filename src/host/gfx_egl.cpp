@@ -105,4 +105,8 @@ bool read_frame(std::vector<std::uint8_t>& rgba) {
 bool swap_times(SwapTimes&) { return false; }
 bool enable_glthread() { return false; }
 
+// one renderer here
+void select_backend(Backend) {}
+Backend backend() { return Backend::zink; }
+
 }  // namespace lcs::gfx

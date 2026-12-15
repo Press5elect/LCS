@@ -2,7 +2,7 @@
 // RADV linked into the title and the surface is the display (VK_KHR_display); on the PC it is
 // the system's Vulkan and a headless surface, the same code path short of the display.
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
-#include "core/gfx.h"
+#include "gfx/gfx_backends.h"
 
 #include "core/log.h"
 #include "gfx/options_draw.h"
@@ -19,7 +19,7 @@
 extern "C" void* vk_icdGetInstanceProcAddr(void* instance, const char* name);
 #endif
 
-namespace lcs::gfx {
+namespace lcs::gfx::zink {
 
 namespace {
 ps5gl_surface* g_surface = nullptr;
@@ -119,4 +119,4 @@ bool swap_times(SwapTimes& t) {
 
 bool enable_glthread() { return ps5gl_enable_glthread(g_main); }
 
-}  // namespace lcs::gfx
+}  // namespace lcs::gfx::zink

@@ -99,6 +99,7 @@ again once, at the first start of this version (the menu's own choices are kept 
 | `texture_upscale=N` | The game's textures remade at 2x, 4x or 6x on the GPU by RTE (default 0: off; not yet tried on a console). See below. |
 | `texture_filter=NAME` | RTE's filter: `edge-lanczos2` (default), `lanczos3`, `easu`, `easu-rcas`, `fsrcnn`, `esr` (Real-ESRGAN), `xbrz` (pixel art). |
 | `texture_memory=N` | The memory RTE may keep upscaled textures in, in MiB: `1024` (default), `2048`, `3072`, `4096`, or `0` (Auto: half of the free memory over 4 GiB, from 1 to 4 GiB). Past it, the least recently used are let go and remade when seen again. The boot log gives the console's free memory beside it (not yet tried on a console). |
+| `renderer=vulkan` | The game's OpenGL ES carried out by the title's own renderer on Vulkan 1.4 (RADV), with no GL driver in between, instead of Mesa's GL on Zink (default `zink`). Not yet tried on a console; texture upscaling and glthread are not available with it yet. |
 | `cheats=0` | No Cheats entry in the pause menu (by default it is there). |
 | `menu_settings=0` | These settings not in the game's own Options menu (by default they are there). See below. |
 | `thread_layout=0` | The console places the game's threads as it likes (by default the game's main thread has core 0 to itself and its other threads run elsewhere). See below. |
@@ -181,7 +182,7 @@ pause button. `/data/lcs-ios/settings.txt` takes `glthread=0` (off; on by defaul
 `unsafe_fp=1` (Dynarmic's unsafe FP; off by default, untested on the console), `skip_tap=0`
 ("Tap To Continue" waits for Cross again; by default the game goes straight to the main menu) and
 `resolution=WxH`, `fps=N` (default: the rate the game asks for, 60; `fps=0`: unpaced) and
-`anisotropy=N` (default 16; 1: off), and `render_scale=F`, `msaa=N`, `smaa=1`, `texture_upscale=N`, `texture_filter=NAME`, `cheats=0`,
+`anisotropy=N` (default 16; 1: off), and `render_scale=F`, `msaa=N`, `smaa=1`, `texture_upscale=N`, `texture_filter=NAME`, `renderer=vulkan`, `cheats=0`,
 `menu_settings=0`, `thread_layout=0` and `profile=1` as in the Android build, and the same settings panel (Options and the touch pad;
 without the draw distance, which the iOS game does not have) (its 3D scene is drawn at the display's full resolution). The game's PVRTC textures
 are decoded on the CPU when they load, with AVX2 for the common 4-bit format, and on four threads that
@@ -254,7 +255,8 @@ records the sound.
 On the PC build the game reaches the menu, starts a new game and plays its cutscenes with
 textures, subtitles and sound. Built with `-DLCS_GFX=ps5gl -DLCS_PS5GL=<ps5gl build>`, the PC build
 draws through the same ps5gl and Zink as the console (on lavapipe), and its pictures match the EGL
-build's.
+build's. With `--renderer vulkan` the PC build draws through the title's own OpenGL ES on Vulkan 1.4
+(`src/gfx/vk`) instead.
 
 On the console (build test-2922a25) the game ran for 16 minutes at 3840x2160: menus at 100 to 117
 frames a second, in game 63 to 70, with sound, until the pause menu's Social Club entry crashed

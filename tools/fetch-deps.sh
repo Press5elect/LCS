@@ -12,6 +12,10 @@ deps=(
   "openal-soft https://github.com/kcat/openal-soft bc92f7c83bfeb55a65464f628980100b3c73475b"
   # RTE (Runtime Texture Enhancement, RTE by Press5elect): the texture upscaling (texture_upscale)
   "rte https://github.com/Press5elect/RTE d3f971bac14743280e1bac1dc5bb33a3c1f3d49c"
+  # glslang (Khronos): the game's GLSL ES shaders to SPIR-V for the Vulkan renderer (renderer=vulkan)
+  "glslang https://github.com/KhronosGroup/glslang 1464ad159135ddc44e9c0a398d29e29ef833061f"
+  # Vulkan Memory Allocator (AMD GPUOpen): the Vulkan renderer's memory (renderer=vulkan)
+  "vma https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator 0f1a757da579831283413295cc7f3b47eb521c77"
 )
 # name, release tarball, its SHA-256: libraries released as tarballs only (mpg123's trunk is in
 # Subversion), the newest release when last checked (2026-12-04).
@@ -24,7 +28,7 @@ stale=0
 for d in "${deps[@]}"; do
     read -r name url rev <<<"$d"
     if $check; then
-        head=$(git ls-remote "$url" HEAD | cut -f1)
+        head=$(git ls-remote "$url" HEAD | awk '$2 == "HEAD" {print $1}')  # not refs/remotes/*/HEAD
         if [[ $head == "$rev" ]]; then echo "  current $name ${rev:0:12}"
         else echo "  behind  $name pinned ${rev:0:12}, upstream ${head:0:12}"; stale=1; fi
         continue

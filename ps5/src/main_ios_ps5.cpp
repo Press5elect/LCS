@@ -227,6 +227,10 @@ int main() {
          msaa, smaa, profile);
     ios::gl::set_anisotropy(anisotropy);
 
+    // renderer=vulkan: the title's own OpenGL ES on Vulkan 1.4 (untested on the console: off by default)
+    const bool vulkan = settings.count("renderer") && settings["renderer"] == "vulkan";
+    gfx::select_backend(vulkan ? gfx::Backend::vulkan : gfx::Backend::zink);
+    LOGI("settings: renderer=%s", vulkan ? "vulkan" : "zink");
     if (!gfx::init(w, h)) stay("graphics did not start (see the lines above)");
     if (glthread) LOGI("gfx: glthread %s", gfx::enable_glthread() ? "on" : "not available");
     gl_msaa::request(msaa, gfx::width(), gfx::height());
@@ -237,7 +241,8 @@ int main() {
         const unsigned budget = up ? ps5mem::texture_budget_mib(settings) : 0;
         LOGI("settings: texture_upscale=%d texture_filter=%s texture_memory=%u MiB", up, filter.c_str(), budget);
         if (const std::string m = ps5mem::line(); !m.empty()) LOGI("%s", m.c_str());
-        if (up) gfx::rte_zink::start(up, filter, budget);
+        if (up && vulkan) LOGW("rte: not yet on the Vulkan renderer: texture upscaling off");
+        else if (up) gfx::rte_zink::start(up, filter, budget);
     }
     g_screen = true;
     status::show("STARTING", -1, {"LOOKING FOR THE GAME"});

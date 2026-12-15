@@ -160,6 +160,29 @@ def stage(app, vulkan, mesa_dir):
         artifacts=["eboot.bin"], texts="licenses/rte/",
         source=dict(remote=remote, revision=rev, dirty=False)))
 
+    # the Vulkan renderer (renderer=vulkan, src/gfx/vk): glslang compiles the game's shaders, VMA
+    # holds its memory
+    gs = ROOT / "vendor/glslang"
+    copy(gs / "LICENSE.txt", out / "glslang/LICENSE.txt")
+    for lic in sorted((gs / "LICENSES").glob("*.txt")):
+        copy(lic, out / f"glslang/LICENSES/{lic.name}")
+    rev, _, remote = revision(gs)
+    parts.append(dict(
+        id="glslang", name="glslang, the Vulkan renderer's shader compiler (renderer=vulkan)",
+        licence="BSD-3-Clause; BSD-2-Clause; MIT; Apache-2.0; GPL-3.0-or-later with the Bison exception (LICENSE.txt)",
+        copyright=["Copyright (C) 2002-2005 3Dlabs Inc. Ltd.", "Copyright (C) 2012-2016 LunarG, Inc.",
+                   "Copyright (C) 2013-2016 Google, Inc.", "Copyright (C) 2014-2020 The Khronos Group Inc.",
+                   "and the other glslang contributors (LICENSE.txt)"],
+        artifacts=["eboot.bin"], texts="licenses/glslang/",
+        source=dict(remote=remote, revision=rev, dirty=False)))
+    vm = ROOT / "vendor/vma"
+    copy(vm / "LICENSE.txt", out / "vma/LICENSE.txt")
+    rev, _, remote = revision(vm)
+    parts.append(dict(
+        id="vma", name="Vulkan Memory Allocator, the Vulkan renderer's memory (renderer=vulkan)", licence="MIT",
+        copyright=["Copyright (c) 2017-2026 Advanced Micro Devices, Inc."],
+        artifacts=["eboot.bin"], texts="licenses/vma/", source=dict(remote=remote, revision=rev, dirty=False)))
+
     mz = ROOT / "vendor/miniz"
     copy(mz / "LICENSE", out / "miniz/LICENSE")
     rev, _, remote = revision(mz)
