@@ -361,7 +361,11 @@ void remove_online_menu_entries(const macho::Image& game) {
         LOGW("app: offline: the menu table is not where this version has it; its menus keep their online entries");
         return;
     }
-    static const char* const kRemove[] = {"RS_MOFR", "SOC_OUT"};
+    // The online entries (Social Club), and the touchscreen's: there is no touchscreen, accelerometer or
+    // phone vibration on the console. View Controls (the touch buttons' legend), Adjust Controls
+    // (dragging them), Touch Layout, Touch Steering, Accelerometer, Left Handed Analog.
+    // Invert Look and Analog Sensitivity (the camera's look speed) stay: they apply to the sticks.
+    static const char* const kRemove[] = {"RS_MOFR", "SOC_OUT", "FET_CT1", "FET_CTD", "FET_CTL", "FET_CT4", "FET_CT5", "FET_CT6"};
     int removed = 0;
     for (u32 sc = 0; sc < kScreens; ++sc) {
         u8* first = static_cast<u8*>(mem::g2h(table + sc * kScreen + kHeader));
@@ -387,7 +391,7 @@ void remove_online_menu_entries(const macho::Image& game) {
             std::memset(first + (count - 1) * kEntry, 0, kEntry);
             --count;
             ++removed;
-            LOGI("app: offline: menu screen %u: %s taken out", sc, key);
+            LOGI("app: menu screen %u: %s taken out", sc, key);
         }
     }
     if (!removed) LOGW("app: offline: no online menu entry found in the menu table");

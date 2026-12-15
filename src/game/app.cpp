@@ -140,7 +140,11 @@ void remove_online_menu_entries() {
     }
     constexpr u32 kScreen = 0x8cc, kHeader = 0x34, kEntry = 20, kEntries = (kScreen - kHeader) / kEntry;
     constexpr u32 kScreens = 72;  // the table's screens (what follows it is other data)
-    static const char* const kRemove[] = {"RS_MOFR", "SOC_OUT"};
+    // The online entries (Social Club), and the touchscreen's: there is no touchscreen, accelerometer or
+    // phone vibration on the console. View Controls (the touch buttons' legend), Adjust Controls
+    // (dragging them), Touch Layout, Touch Steering, Accelerometer, Left Handed Analog and Vibration Feedback.
+    // Invert Look and Analog Sensitivity (the camera's look speed) stay: they apply to the sticks.
+    static const char* const kRemove[] = {"RS_MOFR", "SOC_OUT", "FET_CT1", "FET_CTD", "FET_CTL", "FET_CT4", "FET_CT5", "FET_CT6", "FET_HAP"};
     int removed = 0;
     for (u32 sc = 0; sc < kScreens; ++sc) {
         u8* first = mem::ptr<u8>(table + sc * kScreen + kHeader);
@@ -166,7 +170,7 @@ void remove_online_menu_entries() {
             std::memset(first + (count - 1) * kEntry, 0, kEntry);
             --count;
             ++removed;
-            LOGI("app: offline: menu screen %u: %s taken out", sc, key);
+            LOGI("app: menu screen %u: %s taken out", sc, key);
         }
     }
     if (!removed) LOGW("app: offline: no online menu entry found in aScreens");

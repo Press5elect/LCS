@@ -25,6 +25,10 @@ What the loader does differently from the phone:
   Club links), the Social Club sign-out in the game settings, and the two "Cloud Not Available"
   slots of the Load, Save and Delete Game screens. Links the game still asks to open
   are logged, not opened.
+- **No touchscreen options.** The Controls page keeps Invert Look, Analog Sensitivity (the
+  camera's look speed) and Restore Defaults; the phone's touch options are taken out: View Controls
+  (the touch buttons' legend), Adjust Controls, Touch Layout, Touch Steering, Accelerometer, Left
+  Handed Analog, and on Android Vibration Feedback (the phone's motor; the DualSense isn't driven).
 - **Quit** in the game's menu closes the title.
 - **Controls** go through the game's own gamepad support (the numbering its Java side used).
 - **DualSense button icons.** The game's controller icons (an Android pad's A/B/X/Y, Back and
@@ -203,7 +207,7 @@ On the PC build (`gtalcs-ios-host`) the iOS game boots, is driven through its me
 controller, and starts a new game: the opening cutscene with subtitles, then play in the world.
 Rockstar's "play gate" before a new game is answered offline (passed). As in the Android build, the
 "Rockstar Games" tile of the main and pause menus and the Social Club sign-out in the game settings
-are taken out. Not yet done: the intro video (skipped), CoreGraphics text
+are taken out, and so are the touchscreen's options on the Controls page. Not yet done: the intro video (skipped), CoreGraphics text
 for the few screens that draw with it. Not yet run on a console.
 
 ### Recompiled game code (iOS build, private builds only)
