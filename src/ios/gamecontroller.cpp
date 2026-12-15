@@ -104,7 +104,9 @@ void init() {
             std::lock_guard lk(g_lock);
             on = g_pad.connected || g_forced;
         }
-        c.ret(on ? foundation::make_array({g_controller}) : foundation::make_array({}));
+        // two arrays made once (the game asks every frame; objects are never freed)
+        static const id s_one = foundation::make_array({g_controller}), s_none = foundation::make_array({});
+        c.ret(on ? s_one : s_none);
     });
     class_method(gc, "startWirelessControllerDiscoveryWithCompletionHandler:", [](Cpu64&) {});
     class_method(gc, "stopWirelessControllerDiscovery", [](Cpu64&) {});

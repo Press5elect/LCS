@@ -111,11 +111,25 @@ std::string path_join(const std::string& a, const std::string& b) {
 void fill_enum(Cpu64& c, const std::vector<id>& items, Array* holder) {
     // countByEnumeratingWithState:(x2) objects:(x3) count:(x4)
     gaddr st = c.g(2);
-    if (mem::read<u64>(st) != 0) return c.ret(0);
     u32 n = u32(items.size());
+    gaddr stackbuf = c.g(3);
+    u64 room = c.x(4);
+    if (stackbuf && room) {
+        // the caller's buffer, a part per call: state[0] is how far the enumeration has got
+        u64 from = mem::read<u64>(st);
+        if (from >= n) return c.ret(0);
+        u32 k = u32(std::min<u64>(room, n - from));
+        for (u32 i = 0; i < k; ++i) mem::write<u64>(stackbuf + i * 8, items[size_t(from) + i]);
+        mem::write<u64>(st, from + k);
+        mem::write<u64>(st + 8, stackbuf);
+        mem::write<u64>(st + 16, g_mutation_word);
+        return c.ret(k);
+    }
+    if (mem::read<u64>(st) != 0) return c.ret(0);
     gaddr buf;
     if (holder) {
         if (holder->enum_cap < n) {
+            if (holder->enum_buf) mem::heap_free(holder->enum_buf);
             holder->enum_buf = mem::heap_alloc(std::max<u32>(n, 4) * 8);
             holder->enum_cap = std::max<u32>(n, 4);
         }
@@ -341,8 +355,10 @@ void init() {
 
     // the tree
     host_class("NSObject", nullptr, 8);
-    host_class("NSString");
-    host_class("NSMutableString", "NSString");
+    // 32 bytes: an instance made by [NSString alloc] gets the string fields (flags, chars, length)
+    // written at +8..+31 by its init
+    host_class("NSString", "NSObject", 32);
+    host_class("NSMutableString", "NSString", 32);
     host_class("__NSCFString", "NSMutableString", 32);
     host_class("__NSCFConstantString", "__NSCFString", 32);
     host_class("NSNumber");
@@ -425,6 +441,7 @@ void init() {
             threads::started();
             Cpu64::current().name = "objc-bg";
             send(self, sel_name(s), {arg});
+            cpu64::release_thread();
         }).detach();
     });
     method(o, "valueForKey:", [](Cpu64& c) { c.ret(0); });
@@ -452,8 +469,12 @@ void init() {
     auto init_str = [](Cpu64& c, const std::string& v) {
         id self = c.g(0);
         if (!is_string(self)) self = alloc(string_class());
-        id tmp = make_string(v);
-        for (u32 i = 8; i < 32; i += 8) mem::write<u64>(self + i, mem::read<u64>(tmp + i));
+        gaddr chars = mem::heap_alloc(u32(v.size() + 1));
+        std::memcpy(mem::g2h(chars), v.data(), v.size());
+        mem::write<u8>(chars + u32(v.size()), 0);
+        mem::write<u64>(self + 8, kStrFlags8);
+        mem::write<u64>(self + 16, chars);
+        mem::write<u64>(self + 24, v.size());
         c.ret(self);
     };
     static decltype(init_str) s_init = init_str;
@@ -1100,6 +1121,7 @@ void init() {
             threads::started();
             Cpu64::current().name = "nsthread";
             send(target, sel_name(s), {arg});
+            cpu64::release_thread();
         }).detach();
     });
     method(th, "setName:", [](Cpu64&) {});
@@ -1205,8 +1227,9 @@ HLE(_CFUUIDGetUUIDBytes) {  // a fixed identifier: 16 bytes back in x0, x1
 HLE(_CFBundleGetMainBundle) { c.ret(objc::send(objc::class_object(objc::get_class("NSBundle")), "mainBundle")); }
 
 HLE_DATA("___CFConstantStringClassReference", cfstr) { return objc::class_object(objc::get_class("__NSCFConstantString")); }
-HLE_DATA("___NSDictionary0__", dict0) { return make_dict(); }
-HLE_DATA("___NSArray0__", array0) { return make_array({}); }
+// clang's empty @{} and @[]: a load of these variables (each holds the shared empty object)
+HLE_DATA("___NSDictionary0__", dict0) { return slot(make_dict()); }
+HLE_DATA("___NSArray0__", array0) { return slot(make_array({})); }
 HLE_DATA("_kCFAllocatorDefault", alloc_default) { return slot(0); }
 HLE_DATA("_kCFBooleanTrue", cftrue) { return slot(make_number_bool(true)); }
 HLE_DATA("_kCFBooleanFalse", cffalse) { return slot(make_number_bool(false)); }

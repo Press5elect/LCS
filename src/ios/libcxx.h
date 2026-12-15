@@ -11,4 +11,6 @@ namespace lcs::ios::hle {
 void libcxx_set_allocator(u64 op_new, u64 op_delete);
 // Constructs a std::string holding v at s (uninitialised memory).
 void libcxx_write_string(Cpu64& c, gaddr s, const std::string& v);
+// Frees p with the game's global operator delete (the heap's free before the game set one).
+void libcxx_delete(Cpu64& c, gaddr p);
 }  // namespace lcs::ios::hle

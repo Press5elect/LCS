@@ -17,6 +17,7 @@
 #include <ctime>
 #include <deque>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <shared_mutex>
 #include <thread>
@@ -99,6 +100,10 @@ std::string format(const char* fmt, VaCursor& args) {
         int width = -1, prec = -1;
         if (*p == '*') {
             width = s32(args.u32v());
+            if (width < 0) {  // a negative '*' width means left-justified
+                flags += '-';
+                width = width == INT32_MIN ? INT32_MAX : -width;
+            }
             ++p;
         } else {
             while (*p >= '0' && *p <= '9') width = (width < 0 ? 0 : width * 10) + (*p++ - '0');
@@ -108,6 +113,7 @@ std::string format(const char* fmt, VaCursor& args) {
             prec = 0;
             if (*p == '*') {
                 prec = s32(args.u32v());
+                if (prec < 0) prec = -1;  // a negative '*' precision is taken as omitted
                 ++p;
             } else {
                 while (*p >= '0' && *p <= '9') prec = prec * 10 + (*p++ - '0');
@@ -122,6 +128,13 @@ std::string format(const char* fmt, VaCursor& args) {
             else break;
         }
         char conv = *p ? *p++ : 0;
+        auto padded = [&](std::string val) {
+            if (width > 0 && val.size() < size_t(width)) {
+                std::string pad(size_t(width) - val.size(), ' ');
+                val = flags.find('-') != std::string::npos ? val + pad : pad + val;
+            }
+            return val;
+        };
         std::string base = "%" + flags;
         if (width >= 0) base += std::to_string(width);
         if (prec >= 0) base += "." + std::to_string(prec);
@@ -153,9 +166,11 @@ std::string format(const char* fmt, VaCursor& args) {
         case 'c':
         case 'C': {
             u32 v = args.u32v();
-            if (v < 0x80) out += char(v);
-            else if (v < 0x800) { out += char(0xC0 | v >> 6); out += char(0x80 | (v & 0x3F)); }
-            else { out += char(0xE0 | v >> 12); out += char(0x80 | ((v >> 6) & 0x3F)); out += char(0x80 | (v & 0x3F)); }
+            std::string ch;
+            if (v < 0x80) ch += char(v);
+            else if (v < 0x800) { ch += char(0xC0 | v >> 6); ch += char(0x80 | (v & 0x3F)); }
+            else { ch += char(0xE0 | v >> 12); ch += char(0x80 | ((v >> 6) & 0x3F)); ch += char(0x80 | (v & 0x3F)); }
+            out += padded(ch);
             break;
         }
         case 's':
@@ -177,16 +192,12 @@ std::string format(const char* fmt, VaCursor& args) {
                 const char* hs = mem::str(s);
                 val = prec >= 0 ? std::string(hs, strnlen(hs, size_t(prec))) : std::string(hs);
             }
-            if (width > 0 && val.size() < size_t(width)) {
-                std::string pad(size_t(width) - val.size(), ' ');
-                val = flags.find('-') != std::string::npos ? val + pad : pad + val;
-            }
-            out += val;
+            out += padded(val);
             break;
         }
         case 'p':
             std::snprintf(buf, sizeof buf, "0x%llx", (unsigned long long)args.u64v());
-            out += buf;
+            out += padded(buf);
             break;
         case 'f':
         case 'F':
@@ -204,7 +215,11 @@ std::string format(const char* fmt, VaCursor& args) {
         }
         case 'n': {
             gaddr dst = args.ptr();
-            if (dst) mem::write<u32>(dst, u32(out.size()));
+            if (!dst) break;
+            if (hh) mem::write<u8>(dst, u8(out.size()));
+            else if (half) mem::write<u16>(dst, u16(out.size()));
+            else if (longs) mem::write<u64>(dst, u64(out.size()));
+            else mem::write<u32>(dst, u32(out.size()));
             break;
         }
         default:
@@ -248,6 +263,26 @@ int scan(const char* in, const char* fmt, VaCursor& a) {
         }
         char conv = *p;
         if (!conv) break;
+        if (conv == 'n') {
+            // %n stores the count of input consumed so far, at the width its length modifier gives;
+            // only the literal text before it is matched here
+            ++p;
+            int used = -1;
+            std::string lit = piece.substr(0, piece.rfind('%'));
+            lit += "%n";
+            if (off > inlen) break;
+            std::sscanf(in + off, lit.c_str(), &used);
+            if (used < 0) break;
+            off += size_t(used);
+            if (!suppress) {
+                gaddr d = a.ptr();
+                if (len == "hh") mem::write<u8>(d, u8(off));
+                else if (len == "h") mem::write<u16>(d, u16(off));
+                else if (longs) mem::write<u64>(d, u64(off));
+                else mem::write<u32>(d, u32(off));
+            }
+            continue;
+        }
         if (conv == '[') {
             piece += len;
             while (*p && *p != ']') piece += *p++;
@@ -276,17 +311,72 @@ int scan(const char* in, const char* fmt, VaCursor& a) {
 }
 
 // ---- memory and strings --------------------------------------------------------------------------------
+// posix_memalign above the heap's 16: the aligned pointer handed out, mapped to the block it lies in,
+// so free/realloc/malloc_size find the block's header again
+std::mutex g_aligned_lock;
+std::unordered_map<gaddr, gaddr> g_aligned;
+std::atomic<u32> g_aligned_count{0};
+gaddr heap_block(gaddr p, bool take) {
+    if (!p || !g_aligned_count.load(std::memory_order_relaxed)) return p;
+    std::lock_guard lk(g_aligned_lock);
+    auto it = g_aligned.find(p);
+    if (it == g_aligned.end()) return p;
+    gaddr b = it->second;
+    if (take) {
+        g_aligned.erase(it);
+        g_aligned_count.fetch_sub(1, std::memory_order_relaxed);
+    }
+    return b;
+}
+
 HLE(_malloc) { c.ret(mem::heap_alloc(u32(c.x(0)))); }
 HLE(_calloc) { c.ret(mem::heap_calloc(u32(c.x(0)), u32(c.x(1)))); }
-HLE(_realloc) { c.ret(mem::heap_realloc(c.g(0), u32(c.x(1)))); }
-HLE(_free) { mem::heap_free(c.g(0)); }
-HLE(_malloc_size) { c.ret(mem::heap_usable(c.g(0))); }
+HLE(_realloc) {
+    gaddr p = c.g(0);
+    gaddr b = heap_block(p, false);
+    if (b == p) {
+        c.ret(mem::heap_realloc(p, u32(c.x(1))));
+        return;
+    }
+    // an over-aligned block: a new plain one, the data copied from the aligned start
+    u32 n = u32(c.x(1));
+    u32 have = mem::heap_usable(b) - u32(p - b);
+    gaddr q = mem::heap_alloc(n);
+    if (!q) {
+        c.ret(0);
+        return;
+    }
+    std::memcpy(mem::g2h(q), mem::g2h(p), have < n ? have : n);
+    heap_block(p, true);
+    mem::heap_free(b);
+    c.ret(q);
+}
+HLE(_free) { mem::heap_free(heap_block(c.g(0), true)); }
+HLE(_malloc_size) {
+    gaddr p = c.g(0);
+    gaddr b = heap_block(p, false);
+    c.ret(b == p ? mem::heap_usable(p) : mem::heap_usable(b) - u32(p - b));
+}
 HLE(_posix_memalign) {
     u64 al = c.x(1), n = c.x(2);
-    gaddr p = mem::heap_alloc(u32(n + al));
-    gaddr a = gaddr((p + al - 1) & ~(al - 1));
-    if (a != p) {  // over-aligned: the heap gives 16
-        LOGW("libc: posix_memalign(%llu) above 16 is not freed correctly", (unsigned long long)al);
+    if (al < 8 || (al & (al - 1))) {
+        c.ret(22);  // EINVAL
+        return;
+    }
+    if (n + al > 0xF0000000ull) {
+        c.ret(12);  // ENOMEM
+        return;
+    }
+    gaddr p = mem::heap_alloc(u32(al <= 16 ? n : n + al));
+    if (!p) {
+        c.ret(12);
+        return;
+    }
+    gaddr a = gaddr((u64(p) + al - 1) & ~(al - 1));
+    if (a != p) {
+        std::lock_guard lk(g_aligned_lock);
+        g_aligned[a] = p;
+        g_aligned_count.fetch_add(1, std::memory_order_relaxed);
     }
     mem::write<u64>(c.g(0), a);
     c.ret(0);
@@ -555,7 +645,9 @@ HLE(_time) {
 HLE(_mktime) {
     std::tm t{};
     std::memcpy(&t, mem::g2h(c.g(0)), 36);
-    c.ret(u64(s64(std::mktime(&t))));
+    const std::time_t r = std::mktime(&t);
+    if (r != std::time_t(-1)) std::memcpy(mem::g2h(c.g(0)), &t, 36);  // the fields normalised, wday and yday set
+    c.ret(u64(s64(r)));
 }
 HLE(_localtime) {
     static gaddr out = mem::data_alloc(64, 8);
@@ -693,9 +785,87 @@ namespace {
 
 // Host objects behind the game's pthread structures, keyed by the structure's guest address. A
 // structure made with the static initialiser is met for the first time at its first use.
+// The mutex types as the game sets them: PTHREAD_MUTEX_NORMAL (Darwin's default), ERRORCHECK and
+// RECURSIVE. A normal mutex locked again by its owner is let through as a recursive one (logged once),
+// as this layer always did, rather than hang the thread; an error-checking one returns EDEADLK.
 struct HostMutex {
-    std::recursive_timed_mutex m;
-    bool recursive = false;
+    enum { kNormal = 0, kErrorCheck = 1, kRecursive = 2 };
+    std::mutex lk;
+    std::condition_variable cv;
+    std::thread::id owner;
+    u32 count = 0;
+    int type = kNormal;
+
+    int lock() {
+        std::unique_lock g(lk);
+        const auto me = std::this_thread::get_id();
+        if (count && owner == me) {
+            if (type == kErrorCheck) return 11;  // EDEADLK
+            if (type == kNormal) {  // would hang on Darwin: let through as before, logged once
+                static std::atomic<bool> warned{false};
+                if (!warned.exchange(true)) LOGW("thread: a normal mutex relocked by its owner (let through)");
+            }
+            ++count;
+            return 0;
+        }
+        cv.wait(g, [this] { return count == 0; });
+        owner = me;
+        count = 1;
+        return 0;
+    }
+    int trylock() {
+        std::lock_guard g(lk);
+        const auto me = std::this_thread::get_id();
+        if (count) {
+            if (owner == me && type == kRecursive) {
+                ++count;
+                return 0;
+            }
+            return 16;  // EBUSY
+        }
+        owner = me;
+        count = 1;
+        return 0;
+    }
+    int unlock() {
+        {
+            std::lock_guard g(lk);
+            if (!count) return 1;  // EPERM
+            if (owner != std::this_thread::get_id()) {
+                if (type != kNormal) return 1;  // EPERM: not the owner
+                count = 1;                      // Darwin lets another thread unlock a normal mutex
+            }
+            if (--count) return 0;
+            owner = std::thread::id();
+        }
+        cv.notify_one();
+        return 0;
+    }
+    // for a condition wait: the whole hold given up and taken back (a recursive mutex's count too)
+    u32 release_all() {
+        u32 n;
+        {
+            std::lock_guard g(lk);
+            n = count;
+            count = 0;
+            owner = std::thread::id();
+        }
+        cv.notify_one();
+        return n;
+    }
+    void reacquire(u32 n) {
+        std::unique_lock g(lk);
+        cv.wait(g, [this] { return count == 0; });
+        owner = std::this_thread::get_id();
+        count = n ? n : 1;
+    }
+};
+// What std::condition_variable_any waits with: the mutex released whole and taken back whole.
+struct CondHold {
+    HostMutex& m;
+    u32 n = 0;
+    void unlock() { n = m.release_all(); }
+    void lock() { m.reacquire(n); }
 };
 struct HostCond {
     std::condition_variable_any cv;
@@ -705,8 +875,10 @@ std::unordered_map<gaddr, HostMutex*> g_mutexes;
 std::unordered_map<gaddr, HostCond*> g_conds;
 std::unordered_map<gaddr, int> g_mutexattr_type;
 std::unordered_map<gaddr, u64> g_attr_stack;
+std::unordered_map<gaddr, bool> g_attr_detached;
 
-constexpr u32 kMutexSigRecursive = 0x32AAABA2;  // PTHREAD_RECURSIVE_MUTEX_INITIALIZER's signature
+constexpr u32 kMutexSigRecursive = 0x32AAABA2;   // PTHREAD_RECURSIVE_MUTEX_INITIALIZER's signature
+constexpr u32 kMutexSigErrorCheck = 0x32AAABA1;  // PTHREAD_ERRORCHECK_MUTEX_INITIALIZER's
 
 HostMutex* mutex_at(gaddr a) {
     {
@@ -718,7 +890,10 @@ HostMutex* mutex_at(gaddr a) {
     auto& m = g_mutexes[a];
     if (!m) {
         m = new HostMutex();
-        m->recursive = mem::read<u32>(a) == kMutexSigRecursive;
+        const u32 sig = mem::read<u32>(a);
+        m->type = sig == kMutexSigRecursive ? HostMutex::kRecursive
+                  : sig == kMutexSigErrorCheck ? HostMutex::kErrorCheck
+                                               : HostMutex::kNormal;
     }
     return m;
 }
@@ -738,6 +913,17 @@ HostCond* cond_at(gaddr a) {
 std::atomic<u32> g_next_key{1};
 thread_local std::unordered_map<u64, u64> t_tsd;
 std::atomic<u64> g_next_thread_id{2};
+
+// The threads pthread_create made, until joined (or, detached, until they end): pthread_join waits
+// on the record and takes the thread's return value from it.
+struct ThreadRec {
+    std::mutex m;
+    std::condition_variable cv;
+    bool done = false, detached = false;
+    u64 value = 0;
+};
+std::mutex g_threads_lock;
+std::unordered_map<u64, std::shared_ptr<ThreadRec>> g_threads;
 
 struct Semaphore {
     std::mutex m;
@@ -764,7 +950,9 @@ HLE(_pthread_mutexattr_init) {
 }
 HLE(_pthread_mutexattr_settype) {
     std::unique_lock lk(g_sync_lock);
-    g_mutexattr_type[c.g(0)] = int(c.x(1));
+    int type = int(c.x(1));
+    if (type < 0 || type > 2) return c.ret(22);  // EINVAL
+    g_mutexattr_type[c.g(0)] = type;
     c.ret(0);
 }
 HLE(_pthread_mutexattr_destroy) { c.ret(0); }
@@ -774,19 +962,18 @@ HLE(_pthread_mutex_init) {
     auto& m = g_mutexes[a];
     if (!m) m = new HostMutex();
     gaddr at = c.g(1);
-    m->recursive = at && g_mutexattr_type.count(at) && g_mutexattr_type[at] == 2;  // PTHREAD_MUTEX_RECURSIVE
+    int type = HostMutex::kNormal;
+    if (at) {
+        auto it = g_mutexattr_type.find(at);
+        if (it != g_mutexattr_type.end() && it->second >= 0 && it->second <= 2) type = it->second;
+    }
+    m->type = type;
     c.ret(0);
 }
 HLE(_pthread_mutex_destroy) { c.ret(0); }
-HLE(_pthread_mutex_lock) {
-    mutex_at(c.g(0))->m.lock();
-    c.ret(0);
-}
-HLE(_pthread_mutex_trylock) { c.ret(mutex_at(c.g(0))->m.try_lock() ? 0 : 16); }  // EBUSY
-HLE(_pthread_mutex_unlock) {
-    mutex_at(c.g(0))->m.unlock();
-    c.ret(0);
-}
+HLE(_pthread_mutex_lock) { c.ret(mutex_at(c.g(0))->lock()); }
+HLE(_pthread_mutex_trylock) { c.ret(mutex_at(c.g(0))->trylock()); }
+HLE(_pthread_mutex_unlock) { c.ret(mutex_at(c.g(0))->unlock()); }
 HLE(_pthread_cond_init) {
     cond_at(c.g(0));
     c.ret(0);
@@ -795,7 +982,8 @@ HLE(_pthread_cond_destroy) { c.ret(0); }
 HLE(_pthread_cond_wait) {
     HostCond* cv = cond_at(c.g(0));
     HostMutex* m = mutex_at(c.g(1));
-    cv->cv.wait(m->m);
+    CondHold hold{*m};
+    cv->cv.wait(hold);
     c.ret(0);
 }
 HLE(_pthread_cond_timedwait) {
@@ -805,7 +993,8 @@ HLE(_pthread_cond_timedwait) {
     // system_clock's period differs between libc++ builds (the console's is microseconds)
     auto until = std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(
         std::chrono::seconds(mem::read<s64>(ts)) + std::chrono::nanoseconds(mem::read<s64>(ts + 8))));
-    bool ok = cv->cv.wait_until(m->m, until) == std::cv_status::no_timeout;
+    CondHold hold{*m};
+    bool ok = cv->cv.wait_until(hold, until) == std::cv_status::no_timeout;
     c.ret(ok ? 0 : 60);  // ETIMEDOUT
 }
 HLE(_pthread_cond_signal) {
@@ -822,7 +1011,11 @@ HLE(_pthread_attr_init) {
     c.ret(0);
 }
 HLE(_pthread_attr_destroy) { c.ret(0); }
-HLE(_pthread_attr_setdetachstate) { c.ret(0); }
+HLE(_pthread_attr_setdetachstate) {
+    std::unique_lock lk(g_sync_lock);
+    g_attr_detached[c.g(0)] = c.x(1) == 2;  // PTHREAD_CREATE_DETACHED
+    c.ret(0);
+}
 HLE(_pthread_attr_setstacksize) {
     std::unique_lock lk(g_sync_lock);
     g_attr_stack[c.g(0)] = c.x(1);
@@ -834,31 +1027,83 @@ HLE(_pthread_create) {
     gaddr out = c.g(0), attr = c.g(1);
     u64 fn = c.x(2), arg = c.x(3);
     u64 stack = 512 * 1024;
+    bool detached = false;
     if (attr) {
         std::shared_lock lk(g_sync_lock);
         auto it = g_attr_stack.find(attr);
         if (it != g_attr_stack.end()) stack = it->second;
+        auto d = g_attr_detached.find(attr);
+        if (d != g_attr_detached.end()) detached = d->second;
     }
     u64 id = g_next_thread_id.fetch_add(1);
+    auto rec = std::make_shared<ThreadRec>();
+    rec->detached = detached;
+    {
+        std::lock_guard lk(g_threads_lock);
+        g_threads[id] = rec;
+    }
     if (out) mem::write<u64>(out, id);
-    std::thread([fn, arg, stack, id] {
+    std::thread([fn, arg, stack, id, rec] {
         threads::started();
         Cpu64& t = Cpu64::current();
         t.thread_id = id;
         t.name = "t" + std::to_string(id);
         LOGI("thread: %s started at 0x%llx", t.name.c_str(), (unsigned long long)fn);
-        t.run_thread(fn, arg, u32(std::max<u64>(stack, 256 * 1024)));
+        u64 v = t.run_thread(fn, arg, u32(std::max<u64>(stack, 256 * 1024)));
         LOGI("thread: %s ended", t.name.c_str());
+        {
+            std::lock_guard tl(g_threads_lock);
+            std::lock_guard rl(rec->m);
+            rec->value = v;
+            rec->done = true;
+            if (rec->detached) g_threads.erase(id);
+        }
+        rec->cv.notify_all();
+        cpu64::release_thread();  // the thread's guest CPU: nothing of the thread runs on it any more
     }).detach();
     c.ret(0);
 }
-HLE(_pthread_detach) { c.ret(0); }
-HLE(_pthread_join) { c.ret(0); }
+HLE(_pthread_detach) {
+    std::lock_guard tl(g_threads_lock);
+    auto it = g_threads.find(c.x(0));
+    if (it == g_threads.end()) return c.ret(3);  // ESRCH
+    std::lock_guard rl(it->second->m);
+    if (it->second->done) g_threads.erase(it);
+    else it->second->detached = true;
+    c.ret(0);
+}
+HLE(_pthread_join) {
+    u64 id = c.x(0);
+    gaddr value_ptr = c.g(1);
+    if (id == c.thread_id) return c.ret(11);  // EDEADLK
+    std::shared_ptr<ThreadRec> rec;
+    {
+        std::lock_guard tl(g_threads_lock);
+        auto it = g_threads.find(id);
+        if (it == g_threads.end()) return c.ret(3);  // ESRCH
+        rec = it->second;
+        std::lock_guard rl(rec->m);
+        if (rec->detached) return c.ret(22);  // EINVAL
+        rec->detached = true;                  // a second join of it fails, as on Darwin
+    }
+    u64 v;
+    {
+        std::unique_lock rl(rec->m);
+        rec->cv.wait(rl, [&] { return rec->done; });
+        v = rec->value;
+    }
+    {
+        std::lock_guard tl(g_threads_lock);
+        g_threads.erase(id);
+    }
+    if (value_ptr) mem::write<u64>(value_ptr, v);
+    c.ret(0);
+}
 HLE(_pthread_self) {
-    if (!c.thread_id) c.thread_id = 1;
+    if (!c.thread_id) c.thread_id = g_next_thread_id.fetch_add(1);  // a thread the title made (main is 1)
     c.ret(c.thread_id);
 }
-HLE(_pthread_mach_thread_np) { c.ret(c.thread_id ? c.thread_id : 1); }
+HLE(_pthread_mach_thread_np) { c.ret(c.x(0) ? c.x(0) : 1); }  // the port of the pthread_t given: its id
 HLE(_pthread_setname_np) {
     if (c.str(0)) c.name = c.str(0);
     c.ret(0);
@@ -875,15 +1120,52 @@ HLE(_pthread_setspecific) {
     t_tsd[c.x(0)] = c.x(1);
     c.ret(0);
 }
-HLE(_pthread_once) {
-    static std::mutex m;
-    gaddr once = c.g(0);
-    {
-        std::lock_guard lk(m);
-        if (mem::read<u32>(once + 8) == 1) return c.ret(0);
-        mem::write<u32>(once + 8, 1);
+// pthread_once and dispatch_once: the first caller runs the initialiser; the others wait until it
+// has finished (not merely started). Each once is its own: one initialiser waiting on another
+// thread's does not hold up the rest. A call from the initialiser itself (on its own once) returns
+// at once rather than hanging the thread.
+namespace {
+std::mutex g_once_lock;
+std::condition_variable g_once_cv;
+std::unordered_map<gaddr, std::thread::id> g_once_runner;  // the onces being run, and by whom
+using OnceDone = bool (*)(gaddr);
+using OnceMark = void (*)(gaddr);
+// true: the caller runs the initialiser and then calls once_end
+bool once_begin(gaddr key, OnceDone done) {
+    if (done(key)) return false;
+    std::unique_lock lk(g_once_lock);
+    for (;;) {
+        if (done(key)) return false;
+        auto it = g_once_runner.find(key);
+        if (it == g_once_runner.end()) break;
+        if (it->second == std::this_thread::get_id()) return false;
+        g_once_cv.wait(lk);
     }
-    c.call(c.x(1), {});
+    g_once_runner[key] = std::this_thread::get_id();
+    return true;
+}
+void once_end(gaddr key, OnceMark mark) {
+    {
+        std::lock_guard lk(g_once_lock);
+        mark(key);
+        g_once_runner.erase(key);
+    }
+    g_once_cv.notify_all();
+}
+// pthread_once_t: {sig, state}; the state word at +8 is 1 once run
+bool pthread_once_done(gaddr o) { return __atomic_load_n(mem::ptr<u32>(o + 8), __ATOMIC_ACQUIRE) == 1; }
+void pthread_once_mark(gaddr o) { __atomic_store_n(mem::ptr<u32>(o + 8), 1u, __ATOMIC_RELEASE); }
+// dispatch_once_t: a long, ~0 once run (what the inline check in the game's code tests)
+bool dispatch_once_done(gaddr p) { return __atomic_load_n(mem::ptr<s64>(p), __ATOMIC_ACQUIRE) == -1; }
+void dispatch_once_mark(gaddr p) { __atomic_store_n(mem::ptr<s64>(p), s64(-1), __ATOMIC_RELEASE); }
+}  // namespace
+
+HLE(_pthread_once) {
+    gaddr once = c.g(0);
+    if (once_begin(once, pthread_once_done)) {
+        c.call(c.x(1), {});
+        once_end(once, pthread_once_mark);
+    }
     c.ret(0);
 }
 HLE(_sched_yield) {
@@ -902,25 +1184,40 @@ HLE(_sem_open) {
         value = va.u64v();
     }
     gaddr h;
+    bool made = false;
     {
         std::lock_guard lk(g_sem_lock);
         auto it = g_named_sems.find(n);
         if (it != g_named_sems.end()) {
+            if ((oflag & 0xA00) == 0xA00) {  // O_CREAT | O_EXCL on one that exists
+                cpu64::set_guest_errno(17);  // EEXIST
+                return c.ret(u64(-1));       // SEM_FAILED
+            }
             h = it->second;
         } else {
+            // (without O_CREAT Darwin fails with ENOENT; made here as before, at count 0)
             h = mem::data_alloc(16, 8);
             g_named_sems[n] = h;
+            made = true;
         }
     }
     Semaphore* s = sem_at(h);
-    {
+    if (made) {  // the value only sets a new semaphore: opening one again keeps its count
         std::lock_guard lk(s->m);
-        if (oflag & 0x200) s->count = s64(u32(value));
+        s->count = s64(u32(value));
     }
     c.ret(h);
 }
 HLE(_sem_close) { c.ret(0); }
-HLE(_sem_unlink) { c.ret(0); }
+HLE(_sem_unlink) {
+    // the name goes; semaphores already open stay usable, and the next O_CREAT makes a new one
+    std::lock_guard lk(g_sem_lock);
+    if (!g_named_sems.erase(c.str(0) ? c.str(0) : "")) {
+        cpu64::set_guest_errno(2);  // ENOENT
+        return c.ret(u64(-1));
+    }
+    c.ret(0);
+}
 HLE(_sem_post) {
     Semaphore* s = sem_at(c.g(0));
     {
@@ -951,29 +1248,92 @@ HLE(_sem_trywait) {
 // ---- dispatch ---------------------------------------------------------------------------------------------
 namespace {
 gaddr g_main_queue_obj = 0;
+
+// A serial queue (dispatch_queue_create without an attribute): its blocks run one at a time, in
+// the order they came, on one worker thread that lives while the queue has work. dispatch_sync on
+// it waits its turn and runs the block on the calling thread.
+struct SyncTurn {
+    std::mutex m;
+    std::condition_variable cv;
+    bool go = false, finished = false;
+};
+struct QueueItem {
+    gaddr block = 0;
+    std::shared_ptr<SyncTurn> sync;  // set for dispatch_sync: the caller runs the block itself
+};
+struct SerialQueue {
+    std::mutex m;
+    std::deque<QueueItem> items;
+    bool busy = false;  // a worker, or a dispatch_sync caller, holds the queue
+};
+std::mutex g_serial_lock;
+std::unordered_map<gaddr, SerialQueue*> g_serial;
+
+SerialQueue* serial_at(gaddr q) {
+    std::lock_guard lk(g_serial_lock);
+    auto it = g_serial.find(q);
+    return it != g_serial.end() ? it->second : nullptr;
+}
+
+void serial_worker(SerialQueue* sq) {
+    std::thread([sq] {
+        threads::started();
+        Cpu64::current().name = "dispatch";
+        for (;;) {
+            QueueItem it;
+            {
+                std::lock_guard lk(sq->m);
+                if (sq->items.empty()) {
+                    sq->busy = false;
+                    break;
+                }
+                it = std::move(sq->items.front());
+                sq->items.pop_front();
+            }
+            if (it.sync) {
+                // the caller's turn: it runs the block; the queue waits for it
+                std::unique_lock lk(it.sync->m);
+                it.sync->go = true;
+                it.sync->cv.notify_all();
+                it.sync->cv.wait(lk, [&] { return it.sync->finished; });
+            } else {
+                objc::call_block(it.block);
+            }
+        }
+        cpu64::release_thread();
+    }).detach();
+}
 }
 HLE_DATA("__dispatch_main_q", main_q) {
     g_main_queue_obj = objc::alloc_named("OS_dispatch_queue_main");
     return g_main_queue_obj;
 }
 HLE(_dispatch_get_main_queue) { c.ret(data_for("__dispatch_main_q")); }
-HLE(_dispatch_get_global_queue) { c.ret(objc::alloc_named("OS_dispatch_queue_global")); }
-HLE(_dispatch_queue_create) { c.ret(objc::alloc_named("OS_dispatch_queue_serial")); }
+HLE(_dispatch_get_global_queue) {
+    // one object for every priority: what the game gets back can be compared
+    static const gaddr q = objc::alloc_named("OS_dispatch_queue_global");
+    c.ret(q);
+}
+HLE(_dispatch_queue_create) {
+    // no attribute (DISPATCH_QUEUE_SERIAL) makes a serial queue; an attribute
+    // (DISPATCH_QUEUE_CONCURRENT) a concurrent one, run like the global queue
+    if (c.x(1)) return c.ret(objc::alloc_named("OS_dispatch_queue_concurrent"));
+    gaddr q = objc::alloc_named("OS_dispatch_queue_serial");
+    std::lock_guard lk(g_serial_lock);
+    g_serial[q] = new SerialQueue();
+    c.ret(q);
+}
 HLE(_dispatch_once_f) {
-    static std::recursive_mutex m;
     gaddr pred = c.g(0);
-    std::lock_guard lk(m);
-    if (mem::read<s64>(pred) == -1) return;
+    if (!once_begin(pred, dispatch_once_done)) return;
     c.call(c.x(2), {c.x(1)});
-    mem::write<s64>(pred, -1);
+    once_end(pred, dispatch_once_mark);
 }
 HLE(_dispatch_once) {
-    static std::recursive_mutex m;
     gaddr pred = c.g(0);
-    std::lock_guard lk(m);
-    if (mem::read<s64>(pred) == -1) return;
+    if (!once_begin(pred, dispatch_once_done)) return;
     objc::call_block(c.g(1));
-    mem::write<s64>(pred, -1);
+    once_end(pred, dispatch_once_mark);
 }
 HLE(_dispatch_async) {
     gaddr q = c.g(0), blk = objc::block_copy(c, c.g(1));
@@ -981,10 +1341,22 @@ HLE(_dispatch_async) {
         foundation::post_main([blk] { objc::call_block(blk); });
         return;
     }
+    if (SerialQueue* sq = serial_at(q)) {
+        bool start;
+        {
+            std::lock_guard lk(sq->m);
+            sq->items.push_back({blk, nullptr});
+            start = !sq->busy;
+            sq->busy = true;
+        }
+        if (start) serial_worker(sq);
+        return;
+    }
     std::thread([blk] {
         threads::started();
         Cpu64::current().name = "dispatch";
         objc::call_block(blk);
+        cpu64::release_thread();
     }).detach();
 }
 HLE(_dispatch_after) {
@@ -1005,7 +1377,45 @@ HLE(_dispatch_time) {
     u64 base = c.x(0) == 0 ? now_ns() : c.x(0);
     c.ret(base + u64(s64(c.x(1))));
 }
-HLE(_dispatch_sync) { objc::call_block(c.g(1)); }
+HLE(_dispatch_sync) {
+    gaddr blk = c.g(1);
+    SerialQueue* sq = serial_at(c.g(0));
+    if (!sq) {
+        objc::call_block(blk);
+        return;
+    }
+    std::shared_ptr<SyncTurn> turn;
+    {
+        std::lock_guard lk(sq->m);
+        if (!sq->busy) {
+            sq->busy = true;  // an idle queue: run it here, holding the queue
+        } else {
+            turn = std::make_shared<SyncTurn>();
+            sq->items.push_back({0, turn});
+        }
+    }
+    if (turn) {
+        std::unique_lock lk(turn->m);
+        turn->cv.wait(lk, [&] { return turn->go; });
+    }
+    objc::call_block(blk);
+    if (turn) {
+        {
+            std::lock_guard lk(turn->m);
+            turn->finished = true;
+        }
+        turn->cv.notify_all();
+        return;
+    }
+    // what came in meanwhile goes to a worker
+    bool start;
+    {
+        std::lock_guard lk(sq->m);
+        start = !sq->items.empty();
+        if (!start) sq->busy = false;
+    }
+    if (start) serial_worker(sq);
+}
 
 // ---- files (stdio) -----------------------------------------------------------------------------------------
 namespace {

@@ -112,6 +112,7 @@ struct Shadow {
     gaddr copy = 0;  // guest memory of `size` bytes, made at the first map
     u32 cap = 0;
     bool mapped = false, explicit_flush = false;
+    bool valid = false;  // `copy` holds the buffer's contents (kept so by BufferData and BufferSubData)
     u64 map_offset = 0, map_length = 0;
 };
 std::mutex g_buf_lock;
@@ -132,22 +133,33 @@ gaddr map(Cpu64& c, GLenum target, u64 offset, u64 length, u32 access) {
              (unsigned long long)offset);
         return 0;
     }
-    if (s->cap < s->size) {
+    if (s->cap < s->size || !s->copy) {
         if (s->copy) mem::heap_free(s->copy);
-        s->copy = mem::heap_alloc(u32(s->size));
+        s->copy = mem::heap_alloc(u32(s->size ? s->size : 1));
         s->cap = u32(s->size);
+        s->valid = false;
+        if (!s->copy) {
+            s->cap = 0;
+            return 0;
+        }
     }
-    constexpr u32 kRead = 0x1, kFlushExplicit = 0x10;
-    if (access & kRead) {
+    constexpr u32 kRead = 0x1, kInvalidate = 0x4 | 0x8, kFlushExplicit = 0x10;
+    // A mapping keeps the buffer's contents (what the game does not write is written back as it
+    // was): the first map of a buffer reads all of it once through the host's mapping; BufferData
+    // and BufferSubData keep the copy current from then on.
+    if ((access & kRead) || (!s->valid && !(access & kInvalidate))) {
         // the buffer's contents: read back through the host's mapping
         using MapRange = void* (*)(GLenum, GLintptr, GLsizeiptr, GLbitfield);
         using Unmap = GLboolean (*)(GLenum);
         static auto host_map = reinterpret_cast<MapRange>(gfx::get_proc("glMapBufferRange"));
         static auto host_unmap = reinterpret_cast<Unmap>(gfx::get_proc("glUnmapBuffer"));
         if (host_map && host_unmap) {
-            if (void* p = host_map(target, GLintptr(offset), GLsizeiptr(length), kRead)) {
-                std::memcpy(mem::g2h(gaddr(s->copy + offset)), p, size_t(length));
+            const bool whole = !s->valid && !(access & kInvalidate);
+            const u64 ro = whole ? 0 : offset, rl = whole ? s->size : length;
+            if (void* p = rl ? host_map(target, GLintptr(ro), GLsizeiptr(rl), kRead) : nullptr) {
+                std::memcpy(mem::g2h(gaddr(s->copy + ro)), p, size_t(rl));
                 host_unmap(target);
+                if (whole) s->valid = true;
             }
         }
     }
@@ -293,10 +305,30 @@ HLE(_glBufferData) {
     u64 size = c.x(1);
     api.glBufferData(target, GLsizeiptr(s64(size)), c.x(2) ? gptr(c.x(2)) : nullptr, u32(c.x(3)));
     std::lock_guard lk(g_buf_lock);
-    if (Shadow* s = shadow_for(target)) s->size = size;
+    if (Shadow* s = shadow_for(target)) {
+        s->size = size;
+        // the mapping copy follows the new contents (made at the first map otherwise)
+        if (s->copy) {
+            if (size > s->cap) {
+                mem::heap_free(s->copy);
+                s->copy = mem::heap_alloc(u32(size));
+                s->cap = u32(size);
+            }
+            // no data: the contents are undefined, so the copy as it is will do
+            if (c.x(2) && s->copy) std::memcpy(mem::g2h(s->copy), gptr(c.x(2)), size_t(size));
+            s->valid = s->copy != 0;
+        }
+    }
 }
 HLE(_glBufferSubData) {
-    api.glBufferSubData(u32(c.x(0)), GLintptr(s64(c.x(1))), GLsizeiptr(s64(c.x(2))), gptr(c.x(3)));
+    GLenum target = u32(c.x(0));
+    u64 off = c.x(1), len = c.x(2);
+    api.glBufferSubData(target, GLintptr(s64(off)), GLsizeiptr(s64(len)), gptr(c.x(3)));
+    std::lock_guard lk(g_buf_lock);
+    if (Shadow* s = shadow_for(target); s && s->copy && s->valid) {
+        if (off + len <= s->size) std::memcpy(mem::g2h(gaddr(s->copy + off)), gptr(c.x(3)), size_t(len));
+        else s->valid = false;
+    }
 }
 HLE(_glDeleteBuffers) {
     s32 n = s32(u32(c.x(0)));

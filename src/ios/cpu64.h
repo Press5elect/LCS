@@ -136,6 +136,9 @@ void init();
 void set_code_cache_mb(unsigned main_mb, unsigned nested_mb);
 void set_unsafe_fp(bool on);
 void set_guest_errno(int value);  // the calling thread's guest errno (Darwin values)
+// The end of a guest thread the title made: its CPU (Jits, stack, TSD, errno) is freed and its
+// processor ids recycled. Does nothing on the main thread or while guest code still runs.
+void release_thread();
 void report_threads();
 // The profile: time in each import, per thread (set_profiling(true) first). report_profile logs,
 // for each thread that called imports since the last report, a frame's time split between the

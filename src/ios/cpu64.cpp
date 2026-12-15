@@ -34,6 +34,25 @@ constexpr u64 kCntFrq = 24000000;  // what an iPhone reports (24 MHz)
 
 Dynarmic::ExclusiveMonitor* g_monitor = nullptr;
 std::atomic<size_t> g_next_processor{0};
+// processor ids of released Jits, given out again before new ones
+std::mutex g_proc_lock;
+std::vector<size_t> g_free_procs;
+
+size_t take_processor() {
+    {
+        std::lock_guard lk(g_proc_lock);
+        if (!g_free_procs.empty()) {
+            size_t id = g_free_procs.back();
+            g_free_procs.pop_back();
+            return id;
+        }
+    }
+    return g_next_processor.fetch_add(1);
+}
+void give_processor(size_t id) {
+    std::lock_guard lk(g_proc_lock);
+    g_free_procs.push_back(id);
+}
 unsigned g_cache_main_mb = 128, g_cache_nested_mb = 16;
 bool g_unsafe_fp = false;
 
@@ -79,7 +98,9 @@ u64 host_ticks() {
     using namespace std::chrono;
     static const auto t0 = steady_clock::now();
     auto ns = duration_cast<nanoseconds>(steady_clock::now() - t0).count();
-    return u64(ns) * kCntFrq / 1000000000ull;
+    // split so the product cannot overflow (u64(ns) * 24 MHz would after about 12.8 minutes)
+    const u64 n = u64(ns);
+    return n / 1000000000ull * kCntFrq + n % 1000000000ull * kCntFrq / 1000000000ull;
 }
 
 }  // namespace
@@ -100,6 +121,8 @@ struct Cpu64::Level {
     bool returned = false;
     rc_ctx* ctx = nullptr;  // recompiled code's registers while it calls an import (hle_from_ctx)
     u64 ctx_pc = 0;
+    size_t proc = SIZE_MAX;  // the Jit's processor id, recycled when the level goes
+    ~Level();
 };
 
 struct Cpu64Callbacks final : public Dynarmic::A64::UserCallbacks {
@@ -195,6 +218,14 @@ struct Cpu64Callbacks final : public Dynarmic::A64::UserCallbacks {
     std::uint64_t GetCNTPCT() override { return host_ticks(); }
 };
 
+Cpu64::Level::~Level() {
+    jit.reset();
+    if (proc != SIZE_MAX) {
+        g_monitor->ClearProcessor(proc);
+        give_processor(proc);
+    }
+}
+
 namespace {
 thread_local Cpu64* t_cpu = nullptr;
 std::mutex g_all_lock;
@@ -226,7 +257,13 @@ Cpu64::Cpu64() {
     tpidrro = tsd;
 }
 
-Cpu64::~Cpu64() = default;
+// Only for a finished thread (cpu64::release_thread): no guest code of it runs any more.
+Cpu64::~Cpu64() {
+    levels_.clear();
+    if (stack_base_) mem::heap_free(stack_base_);
+    if (tsd) mem::heap_free(tsd);
+    if (errno_addr) mem::heap_free(errno_addr);
+}
 
 Cpu64::Level& Cpu64::level(int depth) {
     while (int(levels_.size()) <= depth) {
@@ -235,11 +272,12 @@ Cpu64::Level& Cpu64::level(int depth) {
         lv->cb->cpu = this;
         Dynarmic::A64::UserConfig conf{};
         conf.callbacks = lv->cb.get();
-        conf.processor_id = g_next_processor.fetch_add(1);
+        conf.processor_id = take_processor();
         if (conf.processor_id >= kMaxProcessors) {
             LOGE("cpu: more than %zu guest CPUs", kMaxProcessors);
             std::abort();
         }
+        lv->proc = conf.processor_id;
         conf.global_monitor = g_monitor;
         conf.fastmem_pointer = reinterpret_cast<uintptr_t>(mem::base);
         conf.fastmem_address_space_bits = 32;
@@ -407,6 +445,7 @@ u64 Cpu64::call(u64 fn, const std::vector<u64>& args, const std::vector<double>&
 
 u64 Cpu64::run_thread(u64 fn, u64 arg, u32 stack_size) {
     if (stack_size < 256 * 1024) stack_size = 256 * 1024;
+    if (stack_base_ && depth_ < 0) mem::heap_free(stack_base_);  // a call() stack made before the thread's entry
     stack_base_ = mem::heap_alloc(stack_size);
     stack_top_ = stack_base_ + stack_size;
     u64 a[1] = {arg};
@@ -676,6 +715,17 @@ void set_unsafe_fp(bool on) { g_unsafe_fp = on; }
 
 void set_guest_errno(int value) { mem::write<s32>(Cpu64::current().errno_addr, value); }
 
+void release_thread() {
+    Cpu64* c = t_cpu;
+    if (!c || c->thread_id == 1 || c->depth() >= 0) return;  // the main thread, or still in guest code
+    {
+        std::lock_guard lk(g_all_lock);
+        g_all.erase(std::remove(g_all.begin(), g_all.end(), c), g_all.end());
+    }
+    t_cpu = nullptr;
+    delete c;
+}
+
 void report_threads() {
     std::lock_guard lk(g_all_lock);
     for (Cpu64* c : g_all) {
@@ -754,12 +804,9 @@ void report_profile(int frames, int top) {
     s_t = now;
     s_tsc = tsc;
     const double frame_ms = ms / frames;
-    std::vector<Cpu64*> all;
-    {
-        std::lock_guard lk(g_all_lock);
-        all = g_all;
-    }
-    for (Cpu64* c : all) {
+    // under the lock throughout: a finished thread's CPU is deleted once it leaves g_all
+    std::lock_guard all_lk(g_all_lock);
+    for (Cpu64* c : g_all) {
         const u64 total = c->hle_cycles.load();
         const double imports = double(total - c->reported_cycles) / per_ms / frames;
         c->reported_cycles = total;

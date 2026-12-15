@@ -10,6 +10,7 @@
 // (vptr - 24). A locale is one pointer; every locale is the classic "C" one.
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "ios/hle64.h"
+#include "ios/libcxx.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -300,16 +301,16 @@ HLE_NAMED(SB "6xsputnEPKcl", sb_xsputn) {
 
 // ---- istream / ostream / iostream ----------------------------------------------------------------
 // The destructors have nothing to release (the base subobjects own no memory here); the deleting
-// ones (D0) free the object, which the game allocated with its operator new (calloc).
+// ones (D0) free the object with the game's operator delete (it was made with its operator new).
 HLE_NAMED("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED2Ev", is_d2) {}
 HLE_NAMED("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED1Ev", is_d1) {}
-HLE_NAMED("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED0Ev", is_d0) { mem::heap_free(c.g(0)); }
+HLE_NAMED("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED0Ev", is_d0) { libcxx_delete(c, c.g(0)); }
 HLE_NAMED("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEED2Ev", os_d2) {}
 HLE_NAMED("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEED1Ev", os_d1) {}
-HLE_NAMED("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEED0Ev", os_d0) { mem::heap_free(c.g(0)); }
+HLE_NAMED("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEED0Ev", os_d0) { libcxx_delete(c, c.g(0)); }
 HLE_NAMED("__ZNSt3__114basic_iostreamIcNS_11char_traitsIcEEED2Ev", ios_d2) {}
 HLE_NAMED("__ZNSt3__114basic_iostreamIcNS_11char_traitsIcEEED1Ev", ios_d1) {}
-HLE_NAMED("__ZNSt3__114basic_iostreamIcNS_11char_traitsIcEEED0Ev", ios_d0) { mem::heap_free(c.g(0)); }
+HLE_NAMED("__ZNSt3__114basic_iostreamIcNS_11char_traitsIcEEED0Ev", ios_d0) { libcxx_delete(c, c.g(0)); }
 
 // istream::sentry(istream&, bool noskipws): the object is one bool (ok)
 HLE_NAMED("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE6sentryC1ERS3_b", is_sentry) {

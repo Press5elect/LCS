@@ -108,7 +108,7 @@ Class* host_class_locked(const char* name, const char* super, u32 size) {
         }
         if (size > c->size) {
             c->size = size;
-            mem::write<u32>(mem::read<u32>(c->obj + 32) + 8, size);
+            mem::write<u32>(gaddr(mem::read<u64>(c->obj + 32) & ~u64(7)) + 8, size);
         }
         return c;
     }
@@ -355,8 +355,43 @@ void load_image(const macho::Image& img) {
                 realize(gaddr(mem::read<u64>(gaddr(s->addr + o))), done);
                 ++ncls;
             }
+    // categories: category_t {name, cls, instance methods, class methods, protocols, properties}.
+    // cls is one of the image's classes or, bound at load, a system (host) class; a category's
+    // methods take precedence over the class's own, as in the runtime.
+    size_t ncat = 0;
+    for (const char* seg : {"__DATA_CONST", "__DATA"})
+        if (auto* s = img.section(seg, "__objc_catlist"))
+            for (u64 o = 0; o + 8 <= s->size; o += 8) {
+                gaddr cat = gaddr(mem::read<u64>(gaddr(s->addr + o)));
+                if (!cat) continue;
+                // only a class already known (the image's classes are realized above, the
+                // system's are host classes): an unbound pointer is not read as a class
+                auto it = g_class_by_obj.find(gaddr(mem::read<u64>(cat + 8)));
+                Class* k = it != g_class_by_obj.end() ? it->second : nullptr;
+                if (k && k->meta) k = k->meta_of;
+                if (!k) {
+                    LOGW("objc: category %s on a class that is not there", guest_cstr(mem::read<u64>(cat)).c_str());
+                    continue;
+                }
+                // on a host class a category adds methods but does not replace the title's own
+                // implementations of them (what runs today keeps running)
+                for (Class* into : {k, k->meta_of}) {
+                    Class tmp;
+                    read_methods(gaddr(mem::read<u64>(cat + (into == k ? 16 : 24))), &tmp);
+                    for (auto& [sl, m] : tmp.methods) {
+                        auto e = into->methods.find(sl);
+                        if (e != into->methods.end() && e->second.host) {
+                            LOGI("objc: category %s: %c[%s %s] kept as the host's", guest_cstr(mem::read<u64>(cat)).c_str(),
+                                 into->meta ? '+' : '-', k->name.c_str(), mem::str(sl));  // (g_lock is held)
+                            continue;
+                        }
+                        into->methods[sl] = m;
+                    }
+                }
+                ++ncat;
+            }
     for (auto& [n, k] : g_class_by_obj) k->cache.clear();
-    LOGI("objc: %s: %zu classes, %zu selector references", img.name.c_str(), ncls, nsel);
+    LOGI("objc: %s: %zu classes, %zu categories, %zu selector references", img.name.c_str(), ncls, ncat, nsel);
 }
 
 // ---- objects ------------------------------------------------------------------------------------------------
@@ -462,6 +497,38 @@ HLE(_objc_opt_class) {
     if (k && k->meta) return c.ret(o);
     c.ret(k ? k->obj : 0);
 }
+// The compiler's shortcuts for common messages: each is the message itself, sent through
+// objc_msgSend as a tail call (so an override in the game's classes is honoured, and nil gives 0).
+namespace {
+void tail_send(Cpu64& c, id self, const char* s, u64 arg = 0, bool with_arg = false) {
+    c.set_x(0, self);
+    if (with_arg) c.set_x(2, arg);
+    c.set_x(1, sel(s));
+    c.jump(hle::thunk_for("_objc_msgSend"));
+}
+}  // namespace
+HLE(_objc_alloc_init) {
+    id cls = to_g(c.x(0));
+    if (!cls) return c.ret(0);
+    id o = id(send(cls, "alloc"));
+    if (!o) return c.ret(0);
+    tail_send(c, o, "init");
+}
+HLE(_objc_opt_new) {
+    id cls = to_g(c.x(0));
+    if (!cls) return c.ret(0);
+    tail_send(c, cls, "new");
+}
+HLE(_objc_opt_isKindOfClass) {
+    id o = to_g(c.x(0));
+    if (!o) return c.ret(0);
+    tail_send(c, o, "isKindOfClass:", c.x(1), true);
+}
+HLE(_objc_opt_respondsToSelector) {
+    id o = to_g(c.x(0));
+    if (!o) return c.ret(0);
+    tail_send(c, o, "respondsToSelector:", c.x(1), true);
+}
 HLE(_objc_opt_self) {}  // returns its argument
 HLE(_objc_retain) {}
 HLE(_objc_release) {}
@@ -505,10 +572,11 @@ HLE(_NSClassFromString) {
     c.ret(k ? k->obj : 0);
 }
 HLE(_sel_registerName) { c.ret(sel(c.str(0))); }
-HLE(_sel_getName) { c.ret(mem::data_strdup(sel_name(gaddr(c.x(0))))); }
+HLE(_sel_getName) { c.ret(c.x(0) ? c.x(0) : sel("<null selector>")); }  // a SEL is its unique name string
 HLE(_class_getName) {
     Class* k = class_at(c.g(0));
-    c.ret(k ? mem::read<u64>(mem::read<u32>(k->obj + 32) + 24) : 0);
+    // the data pointer at +32 carries flags in its low bits (a realized guest class's)
+    c.ret(k ? mem::read<u64>(gaddr(mem::read<u64>(k->obj + 32) & ~u64(7)) + 24) : 0);
 }
 HLE(_object_getClass) {
     id o = c.g(0);
@@ -543,7 +611,40 @@ gaddr block_copy(Cpu64& c, gaddr b) {
 }
 HLE(__Block_copy) { c.ret(block_copy(c, gaddr(c.x(0)))); }
 HLE(__Block_release) {}
-HLE(__Block_object_assign) { mem::write<u64>(c.g(0), c.x(1)); }
+// A __block variable: {isa, forwarding, flags (u32), size (u32), keep, destroy, ...}, with keep and
+// destroy when flags has 1 << 25. Moved to the heap the first time a block that uses it is copied;
+// the stack copy's forwarding then points at the heap one, so both frames see the same variable.
+static gaddr byref_copy(Cpu64& c, gaddr src) {
+    if (!src) return 0;
+    gaddr fwd = to_g(mem::read<u64>(src + 8), "__block forwarding");
+    if (fwd && (mem::read<u32>(fwd + 16) & 0xFFFEu)) return fwd;  // already on the heap
+    u32 flags = mem::read<u32>(src + 16), size = mem::read<u32>(src + 20);
+    if (size < 24) size = 24;
+    gaddr h = mem::heap_alloc(size);
+    std::memcpy(mem::g2h(h), mem::g2h(src), size);
+    mem::write<u64>(h, 0);
+    mem::write<u64>(h + 8, h);
+    mem::write<u32>(h + 16, flags | (1u << 24) | 4);  // needs free, refcount 2 (the stack's and the heap's)
+    mem::write<u64>(src + 8, h);
+    if (flags & (1u << 25)) {
+        u64 keep = mem::read<u64>(src + 24);
+        if (keep) c.call(keep, {h, src});  // copies the variable (an object, a block, a C++ value)
+    }
+    return h;
+}
+// _Block_object_assign(dst, object, flags), from a block's copy helper: 3 an object, 7 a block (copied),
+// 8 (24 weak) a __block variable (moved to the heap); with 128 (a __block variable's own keep helper)
+// the value is stored as it is.
+HLE(__Block_object_assign) {
+    gaddr dst = c.g(0);
+    u64 v = c.x(1);
+    const u32 f = u32(c.x(2)) & 0xFFu;
+    if (!(f & 128) && v) {
+        if (f == 7) v = block_copy(c, to_g(v, "block"));
+        else if (f & 8) v = byref_copy(c, to_g(v, "__block variable"));
+    }
+    mem::write<u64>(dst, v);
+}
 HLE(__Block_object_dispose) {}
 
 HLE_DATA("__objc_empty_cache", empty_cache) {

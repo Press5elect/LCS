@@ -62,6 +62,51 @@ u64 resolve(const macho::BindRequest& q) {
         auto it = img.exports.find(n);
         if (it != img.exports.end()) return it->second;
     }
+    // the system's numeric and struct constants under the same prefixes: their values (CGFloat is
+    // a double), so neither a string pointer is read as a number nor a struct read past 8 bytes
+    struct Num {
+        const char* name;
+        u32 count;
+        double v[4];
+    };
+    static const Num kNumbers[] = {
+        {"_UIEdgeInsetsZero", 4, {0, 0, 0, 0}},
+        {"_UIOffsetZero", 2, {0, 0}},
+        {"_NSZeroPoint", 2, {0, 0}},
+        {"_NSZeroSize", 2, {0, 0}},
+        {"_NSZeroRect", 4, {0, 0, 0, 0}},
+        {"_UILayoutFittingCompressedSize", 2, {0, 0}},
+        {"_UIWindowLevelNormal", 1, {0}},
+        {"_UIWindowLevelStatusBar", 1, {1000}},
+        {"_UIWindowLevelAlert", 1, {2000}},
+        {"_UIViewNoIntrinsicMetric", 1, {-1}},
+        {"_UIScrollViewDecelerationRateNormal", 1, {0.998}},
+        {"_UIScrollViewDecelerationRateFast", 1, {0.99}},
+        {"_UIFontWeightUltraLight", 1, {-0.8}},
+        {"_UIFontWeightThin", 1, {-0.6}},
+        {"_UIFontWeightLight", 1, {-0.4}},
+        {"_UIFontWeightRegular", 1, {0}},
+        {"_UIFontWeightMedium", 1, {0.23}},
+        {"_UIFontWeightSemibold", 1, {0.3}},
+        {"_UIFontWeightBold", 1, {0.4}},
+        {"_UIFontWeightHeavy", 1, {0.56}},
+        {"_UIFontWeightBlack", 1, {0.62}},
+        // CFDictionary/CFArray callback structures: zeroed (the HLE's CF calls do not read them)
+        {"_kCFTypeDictionaryKeyCallBacks", 6, {}},
+        {"_kCFTypeDictionaryValueCallBacks", 5, {}},
+        {"_kCFCopyStringDictionaryKeyCallBacks", 6, {}},
+        {"_kCFTypeArrayCallBacks", 5, {}},
+    };
+    for (const Num& k : kNumbers)
+        if (n == k.name) {
+            gaddr s = zero_block(n, 64);
+            for (u32 i = 0; i < k.count && i < 4; ++i) {
+                u64 b;
+                std::memcpy(&b, &k.v[i], 8);
+                mem::write<u64>(s + i * 8, b);
+            }
+            return s;
+        }
     // the system's NSString constants (notification names, dictionary keys): a variable holding a
     // string of the constant's own name
     for (const char* p : {"_NS", "_UI", "_AV", "_MP", "_kCA", "_kSec", "_kCF", "_kCM"})

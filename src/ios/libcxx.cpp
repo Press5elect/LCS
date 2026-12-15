@@ -70,6 +70,8 @@ void init_empty(gaddr s) {
 
 }  // namespace
 
+void libcxx_delete(Cpu64& c, gaddr p) { guest_delete(c, p); }
+
 void libcxx_set_allocator(u64 op_new, u64 op_delete) {
     g_new = op_new;
     g_delete = op_delete;
