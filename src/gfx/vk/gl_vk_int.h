@@ -43,8 +43,8 @@ struct Image {  // a VkImage and what GL needs to know of it
     VkImageLayout rest = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;  // between uses
     std::uint64_t id = 0;  // unique for the process (views remember what they were made from)
     bool cube = false;
-    VkImageView attach_view[16] = {};  // per level (layer 0 or the cube face below)
-    VkImageView attach_face[6] = {};   // cube faces, level 0
+    VkImageView attach_view[16] = {};     // per level, layer 0
+    VkImageView attach_face[16][6] = {};  // cube maps: per level and face
     ~Image();
     VkImageView attachment(int level, int face);
 };
@@ -88,6 +88,7 @@ struct Buffer {
     std::size_t size = 0;
     GLenum usage = GL_STATIC_DRAW;
     std::uint64_t last_use = 0;  // the serial of the last frame that read it
+    std::uint64_t last_write = 0;  // the serial of the last frame that copied into it on the GPU
     std::vector<std::uint8_t> shadow;  // a copy of the contents (buffers up to kShadowMax)
     // glMapBufferRange
     bool mapped = false;
@@ -142,7 +143,7 @@ struct Program {
     bool blob_dirty = true;
     vkr::Slice blob_slice{};
     std::uint64_t blob_serial = 0;
-    std::vector<int> sampler_unit;  // per uniform index (samplers): the texture unit
+    std::vector<int> sampler_unit;  // per location (sampler elements): the texture unit
     std::vector<std::pair<int, int>> locations;  // location -> (uniform index, element)
     std::unordered_map<std::string, int> location_of;
     std::vector<std::pair<PipelineKey, VkPipeline>> pipelines;
@@ -297,7 +298,8 @@ struct PixelFormat {
     VkComponentMapping swizzle{};
     int src_bytes = 4;   // per pixel as the game gives it
     int dst_bytes = 4;   // per pixel in the image
-    int convert = 0;     // 0: copy; 1: RGB8 -> RGBA8; 2: 4444 -> RGBA8; 3: 5551 -> RGBA8; 4: 565 -> RGBA8
+    int convert = 0;     // 0: copy; 1: RGB8 -> RGBA8; 2: 4444 -> RGBA8; 3: 5551 -> RGBA8; 4: 565 -> RGBA8;
+                         // 5: depth uint -> float; 6: RGBA8 -> 4444; 7: RGBA8 -> 5551; 8: RGB8 -> 565
     bool depth = false, stencil = false, compressed = false;
     int block = 1, block_bytes = 0;  // compressed
 };

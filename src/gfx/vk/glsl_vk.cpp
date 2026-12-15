@@ -25,7 +25,7 @@ enum : unsigned {
     T_IVEC2 = 0x8B53, T_IVEC3 = 0x8B54, T_IVEC4 = 0x8B55,
     T_BOOL = 0x8B56, T_BVEC2 = 0x8B57, T_BVEC3 = 0x8B58, T_BVEC4 = 0x8B59,
     T_MAT2 = 0x8B5A, T_MAT3 = 0x8B5B, T_MAT4 = 0x8B5C,
-    T_SAMPLER_2D = 0x8B5E, T_SAMPLER_CUBE = 0x8B60,
+    T_SAMPLER_2D = 0x8B5E, T_SAMPLER_CUBE = 0x8B60, T_SAMPLER_2D_SHADOW = 0x8B62,
 };
 
 struct TypeInfo {
@@ -46,6 +46,7 @@ const std::unordered_map<std::string, TypeInfo>& types() {
         {"mat3", {T_MAT3, 3, 3, false, false, false}},   {"mat4", {T_MAT4, 4, 4, false, false, false}},
         {"sampler2D", {T_SAMPLER_2D, 1, 1, false, true, false}},
         {"samplerCube", {T_SAMPLER_CUBE, 1, 1, false, true, true}},
+        {"sampler2DShadow", {T_SAMPLER_2D_SHADOW, 1, 1, false, true, false}},
     };
     return t;
 }
@@ -60,9 +61,13 @@ void init_once() {
     }
 }
 
-// An array size: an integer constant expression of literals, + - * / % and parentheses
-// ("64 * 3"); the preprocessor has already replaced macros. 0 if it is anything else.
-int const_int(const std::vector<std::string>& t, std::size_t b, std::size_t e) {
+// Integer constants declared at global scope (const int N = 4;), by name
+using Consts = std::unordered_map<std::string, long>;
+
+// An integer constant expression of literals, named integer constants, + - * / % and
+// parentheses ("64 * 3", "N * 2"); the preprocessor has already replaced macros. False if it is
+// anything else.
+bool const_eval(const std::vector<std::string>& t, std::size_t b, std::size_t e, const Consts* consts, long& out) {
     std::size_t i = b;
     bool ok = true;
     std::function<long(void)> expr, term, factor;
@@ -71,6 +76,12 @@ int const_int(const std::vector<std::string>& t, std::size_t b, std::size_t e) {
         if (t[i] == "(") { ++i; long v = expr(); if (i < e && t[i] == ")") ++i; else ok = false; return v; }
         if (t[i] == "-") { ++i; return -factor(); }
         if (t[i] == "+") { ++i; return factor(); }
+        if (consts && !t[i].empty() && (std::isalpha(static_cast<unsigned char>(t[i][0])) || t[i][0] == '_')) {
+            auto c = consts->find(t[i]);
+            if (c == consts->end()) { ok = false; return 0; }
+            ++i;
+            return c->second;
+        }
         char* end = nullptr;
         long v = std::strtol(t[i].c_str(), &end, 0);
         if (!end || (*end && *end != 'u' && *end != 'U')) ok = false;
@@ -98,7 +109,15 @@ int const_int(const std::vector<std::string>& t, std::size_t b, std::size_t e) {
         return v;
     };
     const long v = expr();
-    return ok && i == e && v > 0 && v < (1 << 20) ? int(v) : 0;
+    if (!ok || i != e) return false;
+    out = v;
+    return true;
+}
+
+// An array size (see const_eval): 0 if it is not a positive constant
+int const_int(const std::vector<std::string>& t, std::size_t b, std::size_t e, const Consts* consts) {
+    long v = 0;
+    return const_eval(t, b, e, consts, v) && v > 0 && v < (1 << 20) ? int(v) : 0;
 }
 
 bool preprocess(EShLanguage stage, const std::string& src, std::string& out, std::string& log) {
@@ -209,7 +228,7 @@ const std::set<std::string> kStorage = {"attribute", "varying", "uniform", "in",
 const std::set<std::string> kPrec = {"lowp", "mediump", "highp"};
 
 // A global declaration with a storage qualifier; false for anything else (kept as written)
-bool parse_decl(const std::string& stmt, std::vector<Decl>& out, std::string& err) {
+bool parse_decl(const std::string& stmt, std::vector<Decl>& out, std::string& err, const Consts* consts) {
     auto t = tokens(stmt);
     if (t.empty()) return false;
     size_t i = 0;
@@ -234,6 +253,10 @@ bool parse_decl(const std::string& stmt, std::vector<Decl>& out, std::string& er
         err += "a struct uniform or varying is not supported\n";
         return false;
     }
+    if (i < t.size() && t[i] == "{") {  // an interface block (ES 3.00): an error, not dropped
+        err += "the " + d.storage + " block " + d.type + " is not supported\n";
+        return true;
+    }
     while (i < t.size()) {
         Decl e = d;
         if (!ident_start(t[i][0])) break;
@@ -242,7 +265,7 @@ bool parse_decl(const std::string& stmt, std::vector<Decl>& out, std::string& er
             e.is_array = true;
             std::size_t j = i + 1;
             while (j < t.size() && t[j] != "]") ++j;
-            e.array = const_int(t, i + 1, j);
+            e.array = const_int(t, i + 1, j, consts);
             if (e.array <= 0) {
                 err += "array size of " + e.name + " is not a constant\n";
                 e.array = 1;
@@ -253,6 +276,76 @@ bool parse_decl(const std::string& stmt, std::vector<Decl>& out, std::string& er
         if (i < t.size() && t[i] == ",") ++i;
         else break;
     }
+    return true;
+}
+
+// A global integer constant (const [precision] int|uint NAME = expression;) into `consts`
+void collect_const(const std::vector<std::string>& t, Consts& consts) {
+    std::size_t i = 0;
+    bool is_const = false;
+    for (; i < t.size(); ++i) {
+        if (t[i] == "const") is_const = true;
+        else if (!kPrec.count(t[i])) break;
+    }
+    if (!is_const || i + 3 >= t.size() || (t[i] != "int" && t[i] != "uint") || t[i + 2] != "=") return;
+    std::size_t e = i + 3;
+    while (e < t.size() && t[e] != ";" && t[e] != ",") ++e;
+    long v = 0;
+    if (const_eval(t, i + 3, e, &consts, v)) consts[t[i + 1]] = v;
+}
+
+// The elements of a sampler array become samplers of their own, one binding each: name[index],
+// the index a constant expression, is written lcs_sa_<name>_<index>. False (and `err`) for any
+// other use of the array.
+bool expand_sampler_array(std::string& body, const std::string& name, int array, const Consts& consts,
+                          std::string& err) {
+    std::string out;
+    out.reserve(body.size() + 64);
+    std::size_t i = 0;
+    while (i < body.size()) {
+        const char c = body[i];
+        if (ident_start(c)) {
+            std::size_t j = i;
+            while (j < body.size() && ident_char(body[j])) ++j;
+            if (body.compare(i, j - i, name) != 0) {
+                out.append(body, i, j - i);
+                i = j;
+                continue;
+            }
+            std::size_t k = j, close = std::string::npos;
+            while (k < body.size() && std::isspace(static_cast<unsigned char>(body[k]))) ++k;
+            long v = -1;
+            if (k < body.size() && body[k] == '[') {
+                int depth = 0;
+                for (std::size_t m = k; m < body.size(); ++m) {
+                    if (body[m] == '[') ++depth;
+                    else if (body[m] == ']' && --depth == 0) {
+                        close = m;
+                        break;
+                    }
+                }
+                if (close != std::string::npos) {
+                    const auto t = tokens(body.substr(k + 1, close - k - 1));
+                    if (!const_eval(t, 0, t.size(), &consts, v)) v = -1;
+                }
+            }
+            if (close == std::string::npos || v < 0 || v >= array) {
+                err += "the sampler array " + name + " is used without a constant index in range\n";
+                return false;
+            }
+            out += "lcs_sa_" + name + "_" + std::to_string(v);
+            i = close + 1;
+        } else if (std::isdigit(static_cast<unsigned char>(c))) {
+            std::size_t j = i;
+            while (j < body.size() && (ident_char(body[j]) || body[j] == '.')) ++j;
+            out.append(body, i, j - i);
+            i = j;
+        } else {
+            out += c;
+            ++i;
+        }
+    }
+    body = out;
     return true;
 }
 
@@ -268,12 +361,14 @@ struct Stage {
     std::vector<Decl> decls;
     std::string body;  // everything else, in order
     bool frag_color = false, frag_data = false;
+    Consts consts;  // global integer constants (array sizes and sampler indices)
 };
 
 // Identifiers GLSL 4.50 reserves that GLSL ES 1.00 shaders may use
 const char* const kReserved[] = {"texture", "sample", "buffer", "shared", "patch", "subroutine", "resource",
                                  "filter", "common", "partition", "active", "input", "output", "coherent",
-                                 "volatile", "restrict", "readonly", "writeonly", "noperspective", "atomic_uint"};
+                                 "volatile", "restrict", "readonly", "writeonly", "noperspective", "atomic_uint",
+                                 "smooth", "layout", "centroid", "precise", "uint", "uvec2", "uvec3", "uvec4"};
 
 bool parse_stage(EShLanguage st, const std::string& src, Stage& out, std::string& log) {
     out.es100 = src.find("#version 300") == std::string::npos && src.find("#version 310") == std::string::npos &&
@@ -300,17 +395,31 @@ bool parse_stage(EShLanguage st, const std::string& src, Stage& out, std::string
         ren["textureCubeLod"] = "textureLod";
         ren["gl_FragColor"] = "lcs_FragColor";
         ren["gl_FragData"] = "lcs_FragData";
+        // EXT_shader_texture_lod, EXT_shadow_samplers, EXT_frag_depth
+        ren["texture2DLodEXT"] = "textureLod";
+        ren["texture2DProjLodEXT"] = "textureProjLod";
+        ren["textureCubeLodEXT"] = "textureLod";
+        ren["texture2DGradEXT"] = "textureGrad";
+        ren["texture2DProjGradEXT"] = "textureProjGrad";
+        ren["textureCubeGradEXT"] = "textureGrad";
+        ren["shadow2DEXT"] = "texture";
+        ren["shadow2DProjEXT"] = "textureProj";
+        ren["gl_FragDepthEXT"] = "gl_FragDepth";
     }
+    // GL's point coordinate has t = 0 at the top of the point, Vulkan's at framebuffer row 0
+    // (GL's bottom here): lcs_PointCoord (defined in the fragment source) turns it over
+    ren["gl_PointCoord"] = "lcs_PointCoord";
     ren["main"] = "lcs_main";
     std::string err;
     for (const std::string& s : statements(text)) {
         std::vector<Decl> d;
-        if (parse_decl(s, d, err)) {
+        if (parse_decl(s, d, err, &out.consts)) {
             out.decls.insert(out.decls.end(), d.begin(), d.end());  // names as the API knows them
             continue;
         }
         auto t = tokens(s);
         if (!t.empty() && t[0] == "precision") continue;  // default precision: no meaning in 4.50
+        collect_const(t, out.consts);
         out.body += s;
         out.body += '\n';
     }
@@ -322,6 +431,12 @@ bool parse_stage(EShLanguage st, const std::string& src, Stage& out, std::string
         auto t = tokens(out.body);
         out.frag_color = std::find(t.begin(), t.end(), "gl_FragColor") != t.end();
         out.frag_data = std::find(t.begin(), t.end(), "gl_FragData") != t.end();
+    }
+    for (const Decl& d : out.decls) {
+        if (d.storage != "uniform" || !d.is_array) continue;
+        auto it = types().find(d.type);
+        if (it != types().end() && it->second.sampler && !expand_sampler_array(out.body, d.name, d.array, out.consts, log))
+            return false;
     }
     out.body = rename(out.body, ren);
     return true;
@@ -408,10 +523,18 @@ bool link(const std::string& vs_source, const std::string& fs_source, const std:
             seen.insert(d.name);
             unis.emplace_back(d, st);
         }
+    // Each stage declares only the uniforms it declared itself (a name of the other stage's may be
+    // one of its own globals), the block members at their std140 offsets in the shared block
+    auto declares = [](const Stage& st, const std::string& name) {
+        for (const Decl& x : st.decls)
+            if (x.storage == "uniform" && x.name == name) return true;
+        return false;
+    };
     unsigned offset = 0, binding = 1;
     int location = 0;
-    std::string block, samplers_vs, samplers_fs;
+    std::string block_vs, block_fs, samplers_vs, samplers_fs;
     for (auto& [d, st] : unis) {
+        const bool in_vs = declares(vs, d.name), in_fs = declares(fs, d.name);
         auto it = types().find(d.type);
         if (it == types().end()) {
             out.log += "uniform type " + d.type + " is not supported\n";
@@ -428,16 +551,21 @@ bool link(const std::string& vs_source, const std::string& fs_source, const std:
         u.rows = ti.rows;
         u.is_int = ti.is_int;
         if (ti.sampler) {
-            if (binding > kMaxSamplers) {
+            if (binding + unsigned(d.array) - 1 > kMaxSamplers) {
                 out.log += "more than 16 samplers\n";
                 return false;
             }
             u.sampler = true;
             u.cube = ti.cube;
-            u.binding = binding++;
-            std::string decl = "layout(set = 0, binding = " + std::to_string(u.binding) + ") uniform " + prec_of(d) +
-                               d.type + " " + shader_name(*st, d.name) + array_suffix(d) + ";\n";
-            samplers_vs += decl;
+            u.binding = binding;  // array element e: binding + e (see expand_sampler_array)
+            binding += unsigned(d.array);
+            for (int e = 0; e < (d.is_array ? d.array : 1); ++e) {
+                const std::string name = d.is_array ? "lcs_sa_" + d.name + "_" + std::to_string(e) : "";
+                const std::string decl = "layout(set = 0, binding = " + std::to_string(u.binding + unsigned(e)) +
+                                         ") uniform " + prec_of(d) + d.type + " ";
+                if (in_vs) samplers_vs += decl + (d.is_array ? name : shader_name(vs, d.name)) + ";\n";
+                if (in_fs) samplers_fs += decl + (d.is_array ? name : shader_name(fs, d.name)) + ";\n";
+            }
         } else {
             // std140
             unsigned size, align;
@@ -457,7 +585,9 @@ bool link(const std::string& vs_source, const std::string& fs_source, const std:
             offset = (offset + align - 1) & ~(align - 1);
             u.offset = offset;
             offset += d.is_array ? u.stride * unsigned(d.array) : size;
-            block += "    " + prec_of(d) + d.type + " " + shader_name(*st, d.name) + array_suffix(d) + ";\n";
+            const std::string member = "    layout(offset = " + std::to_string(u.offset) + ") " + prec_of(d) + d.type + " ";
+            if (in_vs) block_vs += member + shader_name(vs, d.name) + array_suffix(d) + ";\n";
+            if (in_fs) block_fs += member + shader_name(fs, d.name) + array_suffix(d) + ";\n";
         }
         out.uniforms.push_back(u);
     }
@@ -527,11 +657,14 @@ bool link(const std::string& vs_source, const std::string& fs_source, const std:
     if (fs.frag_data) fs_out += "layout(location = 0) out vec4 lcs_FragData[1];\n";
 
     const std::string head = "#version 450\n";
-    const std::string ublock =
-        block.empty() ? "" : "layout(std140, set = 0, binding = 0) uniform LcsUniforms {\n" + block + "};\n";
-    std::string vsrc = head + ublock + samplers_vs + vs_in + vs_out + vs.body +
+    auto ublock = [](const std::string& members) {
+        return members.empty() ? std::string()
+                               : "layout(std140, set = 0, binding = 0) uniform LcsUniforms {\n" + members + "};\n";
+    };
+    std::string vsrc = head + ublock(block_vs) + samplers_vs + vs_in + vs_out + vs.body +
                        "void main() {\n    lcs_main();\n    gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;\n}\n";
-    std::string fsrc = head + ublock + samplers_vs + fs_in + fs_out + fs.body + "void main() { lcs_main(); }\n";
+    std::string fsrc = head + "#define lcs_PointCoord vec2(gl_PointCoord.x, 1.0 - gl_PointCoord.y)\n" + ublock(block_fs) +
+                       samplers_fs + fs_in + fs_out + fs.body + "void main() { lcs_main(); }\n";
     std::string log;
     if (!compile_spirv(EShLangVertex, vsrc, out.vs, log)) {
         out.log = "vertex shader:\n" + log + "\n--- source:\n" + vsrc;

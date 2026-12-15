@@ -10,6 +10,7 @@
 #include <vk_mem_alloc.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 
@@ -184,6 +185,7 @@ bool create(PFN_vkGetInstanceProcAddr gipa, const std::vector<const char*>& inst
         return false;
     }
     g.caps.index_u8 = f14.indexTypeUint8;
+    g.caps.instance_divisor = f14.vertexAttributeInstanceRateDivisor;
     g.caps.wide_lines = f.features.wideLines;
     g.caps.anisotropy = f.features.samplerAnisotropy;
 
@@ -196,6 +198,7 @@ bool create(PFN_vkGetInstanceProcAddr gipa, const std::vector<const char*>& inst
     VkPhysicalDeviceVulkan14Features on14{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES, &on_e3};
     on14.pushDescriptor = VK_TRUE;
     on14.indexTypeUint8 = f14.indexTypeUint8;
+    on14.vertexAttributeInstanceRateDivisor = f14.vertexAttributeInstanceRateDivisor;
     VkPhysicalDeviceVulkan13Features on13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, &on14};
     on13.dynamicRendering = on13.synchronization2 = VK_TRUE;
     VkPhysicalDeviceFeatures2 on{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &on13};
@@ -296,7 +299,7 @@ void destroy() {
     g = Device{};
 }
 
-Buf buffer_create(VkDeviceSize size, VkBufferUsageFlags usage, bool host_visible) {
+Buf buffer_create(VkDeviceSize size, VkBufferUsageFlags usage, bool host_visible, bool readback) {
     Buf b;
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bci.size = std::max<VkDeviceSize>(size, 16);
@@ -304,7 +307,9 @@ Buf buffer_create(VkDeviceSize size, VkBufferUsageFlags usage, bool host_visible
     VmaAllocationCreateInfo aci{};
     aci.usage = VMA_MEMORY_USAGE_AUTO;
     VmaAllocationInfo info{};
-    if (host_visible)
+    if (readback)
+        aci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    else if (host_visible)
         aci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
     if (vmaCreateBuffer(g.vma, &bci, &aci, &b.buf, &b.alloc, &info) != VK_SUCCESS) {
         LOGE("vk: a buffer of %llu bytes could not be made", (unsigned long long)size);
@@ -318,6 +323,10 @@ Buf buffer_create(VkDeviceSize size, VkBufferUsageFlags usage, bool host_visible
 void buffer_destroy(Buf& b) {
     if (b.buf) vmaDestroyBuffer(g.vma, b.buf, b.alloc);
     b = Buf{};
+}
+
+void buffer_invalidate(const Buf& b) {
+    if (b.alloc) vmaInvalidateAllocation(g.vma, b.alloc, 0, VK_WHOLE_SIZE);
 }
 
 Img image_create(const VkImageCreateInfo& ci) {
@@ -359,6 +368,10 @@ Slice stream(VkDeviceSize size, VkDeviceSize align) {
                                 VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                                 VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                             true);
+        if (!c.b.buf || !c.b.ptr) {  // nothing to hand out: stop here rather than loop or write through null
+            LOGE("vk: the stream ring could not grow by %llu bytes; stopping", (unsigned long long)(size + align));
+            std::abort();
+        }
         f.chunks.push_back(c);
         f.chunk = f.chunks.size() - 1;
     }
@@ -384,6 +397,9 @@ void submit_and_wait() {
     std::vector<VkDeviceSize> used;
     for (auto& c : keep) used.push_back(c.used);
     submit(f);
+    // what is recorded from here on is a new serial: the one just waited for is complete, and
+    // buffers read after this point must not count as finished with (in_flight compares serials)
+    ++g_serial;
     retire(f);
     for (int i = 0; i < kFrames; ++i)
         if (i != g_cur) retire(g_frames[i]);
@@ -418,6 +434,18 @@ void image_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect, V
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.imageMemoryBarrierCount = 1;
     di.pImageMemoryBarriers = &b;
+    vk.vkCmdPipelineBarrier2(cb, &di);
+}
+
+void host_read_barrier(VkCommandBuffer cb) {
+    VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+    b.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    b.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.memoryBarrierCount = 1;
+    di.pMemoryBarriers = &b;
     vk.vkCmdPipelineBarrier2(cb, &di);
 }
 

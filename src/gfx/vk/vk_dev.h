@@ -58,6 +58,7 @@ extern Api vk;
 // What the device offers beyond the required features
 struct Caps {
     bool index_u8 = false, wide_lines = false, anisotropy = false;
+    bool instance_divisor = false;  // vertex attribute divisors above 1
     float max_anisotropy = 1.0f;
     float line_width_max = 1.0f;
     VkFormat depth_stencil = VK_FORMAT_D32_SFLOAT_S8_UINT;  // D24S8 where it is offered
@@ -89,8 +90,11 @@ struct Buf {
     std::uint8_t* ptr = nullptr;  // mapped (host-visible buffers)
     VkDeviceSize size = 0;
 };
-Buf buffer_create(VkDeviceSize size, VkBufferUsageFlags usage, bool host_visible);
+// `readback`: host-visible memory the CPU reads (cached where offered)
+Buf buffer_create(VkDeviceSize size, VkBufferUsageFlags usage, bool host_visible, bool readback = false);
 void buffer_destroy(Buf& b);
+// Makes the GPU's writes to a host-visible buffer visible to the CPU (after the work is waited for)
+void buffer_invalidate(const Buf& b);
 
 struct Img {
     VkImage img = VK_NULL_HANDLE;
@@ -108,9 +112,10 @@ struct Slice {  // a piece of the streaming ring
     std::uint8_t* ptr;
 };
 
-// The command buffer being recorded; its serial (1, 2, ...) names the frame
+// The command buffer being recorded; its serial (1, 2, ...) names what it holds. A frame can
+// hold more than one serial: submit_and_wait() starts a new one in the same frame.
 VkCommandBuffer cmd();
-std::uint64_t serial();            // the serial being recorded
+std::uint64_t serial();            // the serial being recorded (never one the GPU has finished)
 std::uint64_t completed_serial();  // the newest serial the GPU has finished
 // Memory for this frame's per-draw data (uniforms, client arrays, indices, uploads)
 Slice stream(VkDeviceSize size, VkDeviceSize align);
@@ -130,5 +135,7 @@ void image_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect, V
                    VkImageLayout to, std::uint32_t levels = VK_REMAINING_MIP_LEVELS,
                    std::uint32_t layers = VK_REMAINING_ARRAY_LAYERS);
 void memory_barrier(VkCommandBuffer cb);
+// Transfer writes made visible to host reads (before reading a readback buffer)
+void host_read_barrier(VkCommandBuffer cb);
 
 }  // namespace lcs::vkr

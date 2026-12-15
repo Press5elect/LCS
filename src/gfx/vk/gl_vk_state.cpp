@@ -95,7 +95,20 @@ bool get_values(GLenum pname, double* v, int& n) {
     case GL_ALIASED_LINE_WIDTH_RANGE: v[0] = 1; v[1] = vkr::g.caps.wide_lines ? vkr::g.caps.line_width_max : 1; n = 2; return true;
     case GL_ALIASED_POINT_SIZE_RANGE: v[0] = 1; v[1] = 1; n = 2; return true;
     case GL_SUBPIXEL_BITS: v[0] = 8; return true;
-    case GL_NUM_COMPRESSED_TEXTURE_FORMATS: v[0] = 0; return true;
+    case GL_NUM_COMPRESSED_TEXTURE_FORMATS: case GL_COMPRESSED_TEXTURE_FORMATS: {
+        // the S3TC formats when they are offered (GL_EXT_texture_compression_s3tc)
+        const bool s3tc = g_extensions.find("GL_EXT_texture_compression_s3tc") != std::string::npos;
+        if (pname == GL_NUM_COMPRESSED_TEXTURE_FORMATS) {
+            v[0] = s3tc ? 4 : 0;
+            return true;
+        }
+        n = 0;
+        if (s3tc) {
+            static const GLenum f[4] = {GL_COMPRESSED_RGB_S3TC_DXT1_EXT, GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, 0x83F2, 0x83F3};
+            for (GLenum e : f) v[n++] = e;
+        }
+        return true;
+    }
     case GL_NUM_SHADER_BINARY_FORMATS: case GL_NUM_PROGRAM_BINARY_FORMATS: v[0] = 0; return true;
     case GL_SHADER_COMPILER: v[0] = 1; return true;
     case GL_MAJOR_VERSION: v[0] = 3; return true;
@@ -356,6 +369,7 @@ static const GLubyte* GL_APIENTRY vk_glGetString(GLenum n) {
 }
 
 static const GLubyte* GL_APIENTRY vk_glGetStringi(GLenum n, GLuint i) {
+    GLVK_LOCK;  // the list is built on first use, possibly from more than one thread
     static std::vector<std::string> list;
     if (list.empty()) {
         std::string cur;
@@ -368,7 +382,6 @@ static const GLubyte* GL_APIENTRY vk_glGetStringi(GLenum n, GLuint i) {
             }
     }
     if (n != GL_EXTENSIONS || i >= list.size()) {
-        GLVK_LOCK;
         set_error(GL_INVALID_VALUE);
         return nullptr;
     }
@@ -427,7 +440,9 @@ static void GL_APIENTRY vk_glVertexAttribPointer(GLuint i, GLint size, GLenum ty
     a.stride = stride;
     a.pointer = ptr;
     a.buffer = s.array_buffer;
-    if (vertex_format(a.size, type, norm, false) == VK_FORMAT_UNDEFINED) {
+    const bool converted = type == GL_FIXED || type == GL_INT || type == GL_UNSIGNED_INT ||
+                           type == GL_INT_2_10_10_10_REV || type == GL_UNSIGNED_INT_2_10_10_10_REV;  // on the CPU at draws
+    if (!converted && vertex_format(a.size, type, norm, false) == VK_FORMAT_UNDEFINED) {
         static std::set<GLenum> warned;
         if (warned.insert(type).second) LOGW("vk: vertex attribute type 0x%x size %d not carried out", type, size);
     }
@@ -682,16 +697,18 @@ bool read_default(std::vector<std::uint8_t>& rgba) {
     settle();
     Image& img = *g_default.color;
     const int w = g_default.w, h = g_default.h;
-    vkr::Buf rb = vkr::buffer_create(VkDeviceSize(w) * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+    vkr::Buf rb = vkr::buffer_create(VkDeviceSize(w) * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true, true);
     if (!rb.ptr) return false;
     to_layout(img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     VkBufferImageCopy r{};
     r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     r.imageExtent = {std::uint32_t(w), std::uint32_t(h), 1};
     vk.vkCmdCopyImageToBuffer(vkr::cmd(), img.img.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.buf, 1, &r);
+    vkr::host_read_barrier(vkr::cmd());
     to_layout(img, img.rest);
     vkr::submit_and_wait();
     cb_reset();
+    vkr::buffer_invalidate(rb);
     rgba.resize(std::size_t(w) * h * 4);
     for (int y = 0; y < h; ++y)  // row 0 of the image is the bottom of the picture
         std::memcpy(rgba.data() + std::size_t(y) * w * 4, rb.ptr + std::size_t(h - 1 - y) * w * 4, std::size_t(w) * 4);

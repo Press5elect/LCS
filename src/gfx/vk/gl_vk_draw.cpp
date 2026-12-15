@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cmath>
 
 namespace lcs::glvk {
 
@@ -57,6 +58,9 @@ struct Dyn {
     int blend_enable = -1;
     VkColorBlendEquationEXT eq{};
     VkColorComponentFlags wmask = 0xFF;
+    // set once in this command buffer (the cached values above can match real ones by chance)
+    bool bias_set = false, stencil_set = false, eq_set = false, vin_set = false;
+    int discard = -1, restart = -1;
     std::vector<VkVertexInputBindingDescription2EXT> vb;
     std::vector<VkVertexInputAttributeDescription2EXT> va;
 } g_dyn;
@@ -74,8 +78,10 @@ void end_pass() {
     VkCommandBuffer cb = vkr::cmd();
     vk.vkCmdEndRendering(cb);
     g_pass.open = false;
+    // a barrier also when the image rests in its attachment layout: a later pass writing it again
+    // (or a copy) must wait for this one
     for (Image* i : {g_pass.color, g_pass.resolve, g_pass.depth})
-        if (i && i->layout != i->rest) {
+        if (i) {
             vkr::image_barrier(cb, i->img.img, i->aspect, i->layout, i->rest);
             i->layout = i->rest;
         }
@@ -243,6 +249,77 @@ int type_size(GLenum t) {
     }
 }
 
+// ---- vertex data the device can't read as it is: converted to floats on the CPU -----------------
+
+bool packed_type(GLenum t) { return t == GL_INT_2_10_10_10_REV || t == GL_UNSIGNED_INT_2_10_10_10_REV; }
+
+// Bytes one element of the attribute takes in the game's array
+std::uint32_t elem_bytes(const VertexAttrib& at) {
+    return packed_type(at.type) ? 4u : std::uint32_t(at.size * type_size(at.type));
+}
+
+bool vertex_format_supported(VkFormat f) {
+    static std::unordered_map<int, bool> cache;
+    auto it = cache.find(int(f));
+    if (it != cache.end()) return it->second;
+    VkFormatProperties p{};
+    vk.vkGetPhysicalDeviceFormatProperties(vkr::g.phys, f, &p);
+    const bool ok = (p.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) != 0;
+    if (!ok) LOGI("vk: vertex format %d is converted to floats (the device can't read it)", int(f));
+    cache[int(f)] = ok;
+    return ok;
+}
+
+// GL_FIXED, 32-bit integers read as floats, the packed 10/10/10/2 types, and formats the device
+// lacks: converted (float attributes only; integer attributes are left as they are)
+bool needs_convert(const VertexAttrib& at) {
+    if (at.integer || at.size < 1 || at.size > 4) return false;
+    switch (at.type) {
+    case GL_FIXED: case GL_INT: case GL_UNSIGNED_INT: return true;
+    case GL_INT_2_10_10_10_REV: case GL_UNSIGNED_INT_2_10_10_10_REV: return at.size == 4;
+    case GL_BYTE: case GL_UNSIGNED_BYTE: case GL_SHORT: case GL_UNSIGNED_SHORT: {
+        const VkFormat f = vertex_format(at.size, at.type, at.normalized, false);
+        return f != VK_FORMAT_UNDEFINED && !vertex_format_supported(f);
+    }
+    default: return false;
+    }
+}
+
+// One element to floats (GL ES 3.0 2.1.6 / 2.8 conversions)
+void convert_vertex(const std::uint8_t* src, const VertexAttrib& at, float* out) {
+    const bool norm = at.normalized;
+    if (packed_type(at.type)) {
+        std::uint32_t v;
+        std::memcpy(&v, src, 4);
+        static const int bits[4] = {10, 10, 10, 2};
+        for (int c = 0, sh = 0; c < 4; sh += bits[c], ++c) {
+            const std::uint32_t u = (v >> sh) & ((1u << bits[c]) - 1);
+            if (at.type == GL_UNSIGNED_INT_2_10_10_10_REV) {
+                out[c] = norm ? float(u) / float((1u << bits[c]) - 1) : float(u);
+            } else {
+                const int sv = int(u << (32 - bits[c])) >> (32 - bits[c]);
+                out[c] = norm ? std::max(float(sv) / float((1 << (bits[c] - 1)) - 1), -1.0f) : float(sv);
+            }
+        }
+        return;
+    }
+    for (int c = 0; c < at.size; ++c) {
+        switch (at.type) {
+        case GL_FIXED: { std::int32_t v; std::memcpy(&v, src + c * 4, 4); out[c] = float(double(v) / 65536.0); break; }
+        case GL_INT: { std::int32_t v; std::memcpy(&v, src + c * 4, 4); out[c] = norm ? float(std::max(double(v) / 2147483647.0, -1.0)) : float(v); break; }
+        case GL_UNSIGNED_INT: { std::uint32_t v; std::memcpy(&v, src + c * 4, 4); out[c] = norm ? float(double(v) / 4294967295.0) : float(v); break; }
+        case GL_SHORT: { std::int16_t v; std::memcpy(&v, src + c * 2, 2); out[c] = norm ? std::max(float(v) / 32767.0f, -1.0f) : float(v); break; }
+        case GL_UNSIGNED_SHORT: { std::uint16_t v; std::memcpy(&v, src + c * 2, 2); out[c] = norm ? float(v) / 65535.0f : float(v); break; }
+        case GL_BYTE: { const std::int8_t v = std::int8_t(src[c]); out[c] = norm ? std::max(float(v) / 127.0f, -1.0f) : float(v); break; }
+        default: out[c] = norm ? float(src[c]) / 255.0f : float(src[c]); break;  // GL_UNSIGNED_BYTE
+        }
+    }
+}
+
+std::uint32_t restart_index(GLenum itype) {
+    return itype == GL_UNSIGNED_BYTE ? 0xFFu : itype == GL_UNSIGNED_SHORT ? 0xFFFFu : 0xFFFFFFFFu;
+}
+
 }  // namespace
 
 VkFormat vertex_format(GLint size, GLenum type, bool norm, bool integer) {
@@ -351,7 +428,7 @@ VkPipeline pipeline_for(Program& p, const PipelineKey& k) {
 
 // ---- dynamic state ----------------------------------------------------------------------------
 
-void apply_state(VkCommandBuffer cb, const State& s, GLenum mode) {
+void apply_state(VkCommandBuffer cb, const State& s, GLenum mode, bool restart) {
     Dyn& d = g_dyn;
     const bool all = !d.valid;
     d.valid = true;
@@ -381,10 +458,11 @@ void apply_state(VkCommandBuffer cb, const State& s, GLenum mode) {
         vk.vkCmdSetDepthBiasEnable(cb, bias_on);
         d.bias_enable = bias_on;
     }
-    if (bias_on && (all || d.bias[0] != s.poly_units || d.bias[2] != s.poly_factor)) {
+    if (bias_on && (all || !d.bias_set || d.bias[0] != s.poly_units || d.bias[2] != s.poly_factor)) {
         vk.vkCmdSetDepthBias(cb, s.poly_units, 0.0f, s.poly_factor);
         d.bias[0] = s.poly_units;
         d.bias[2] = s.poly_factor;
+        d.bias_set = true;
     }
     if (all || std::memcmp(d.blend_const, s.blend_color, 16)) {
         vk.vkCmdSetBlendConstants(cb, s.blend_color);
@@ -396,23 +474,24 @@ void apply_state(VkCommandBuffer cb, const State& s, GLenum mode) {
     if (all || dw != d.depth_write) { vk.vkCmdSetDepthWriteEnable(cb, dw); d.depth_write = dw; }
     const VkCompareOp dop = compare_op(s.depth_func);
     if (all || dop != d.depth_op) { vk.vkCmdSetDepthCompareOp(cb, dop); d.depth_op = dop; }
-    if (all) {
-        vk.vkCmdSetDepthBoundsTestEnable(cb, VK_FALSE);
-        vk.vkCmdSetRasterizerDiscardEnable(cb, VK_FALSE);
-        vk.vkCmdSetPrimitiveRestartEnable(cb, VK_FALSE);
-    }
+    if (all) vk.vkCmdSetDepthBoundsTestEnable(cb, VK_FALSE);
+    const int discard = s.rasterizer_discard, rs = restart;
+    if (all || discard != d.discard) { vk.vkCmdSetRasterizerDiscardEnable(cb, discard); d.discard = discard; }
+    if (all || rs != d.restart) { vk.vkCmdSetPrimitiveRestartEnable(cb, rs); d.restart = rs; }
     const int st = s.stencil_test && g_pass.has_stencil;
     if (all || st != d.stencil_test) { vk.vkCmdSetStencilTestEnable(cb, st); d.stencil_test = st; }
     if (st) {
+        const bool fresh = all || !d.stencil_set;
+        d.stencil_set = true;
         const State::Face* f[2] = {&s.front, &s.back};
         const VkStencilFaceFlags flag[2] = {VK_STENCIL_FACE_FRONT_BIT, VK_STENCIL_FACE_BACK_BIT};
         for (int i = 0; i < 2; ++i) {
-            if (all || d.cmp_mask[i] != f[i]->mask) { vk.vkCmdSetStencilCompareMask(cb, flag[i], f[i]->mask); d.cmp_mask[i] = f[i]->mask; }
-            if (all || d.write_mask[i] != f[i]->write) { vk.vkCmdSetStencilWriteMask(cb, flag[i], f[i]->write); d.write_mask[i] = f[i]->write; }
-            if (all || d.ref[i] != std::uint32_t(f[i]->ref)) { vk.vkCmdSetStencilReference(cb, flag[i], std::uint32_t(f[i]->ref)); d.ref[i] = std::uint32_t(f[i]->ref); }
+            if (fresh || d.cmp_mask[i] != f[i]->mask) { vk.vkCmdSetStencilCompareMask(cb, flag[i], f[i]->mask); d.cmp_mask[i] = f[i]->mask; }
+            if (fresh || d.write_mask[i] != f[i]->write) { vk.vkCmdSetStencilWriteMask(cb, flag[i], f[i]->write); d.write_mask[i] = f[i]->write; }
+            if (fresh || d.ref[i] != std::uint32_t(f[i]->ref)) { vk.vkCmdSetStencilReference(cb, flag[i], std::uint32_t(f[i]->ref)); d.ref[i] = std::uint32_t(f[i]->ref); }
             VkStencilOp o[3] = {stencil_op(f[i]->fail), stencil_op(f[i]->zpass), stencil_op(f[i]->zfail)};
             VkCompareOp fn = compare_op(f[i]->func);
-            if (all || std::memcmp(o, d.sop[i], sizeof o) || fn != d.sfunc[i]) {
+            if (fresh || std::memcmp(o, d.sop[i], sizeof o) || fn != d.sfunc[i]) {
                 vk.vkCmdSetStencilOp(cb, flag[i], o[0], o[1], o[2], fn);
                 std::memcpy(d.sop[i], o, sizeof o);
                 d.sfunc[i] = fn;
@@ -438,9 +517,10 @@ void apply_state(VkCommandBuffer cb, const State& s, GLenum mode) {
                                    blend_factor(s.blend_src_a), blend_factor(s.blend_dst_a), blend_op(s.blend_eq_a)};
         if (s.blend_eq_rgb == GL_MIN || s.blend_eq_rgb == GL_MAX) eq.srcColorBlendFactor = eq.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
         if (s.blend_eq_a == GL_MIN || s.blend_eq_a == GL_MAX) eq.srcAlphaBlendFactor = eq.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        if (all || std::memcmp(&eq, &d.eq, sizeof eq)) {
+        if (all || !d.eq_set || std::memcmp(&eq, &d.eq, sizeof eq)) {
             vk.vkCmdSetColorBlendEquationEXT(cb, 0, 1, &eq);
             d.eq = eq;
+            d.eq_set = true;
         }
         VkColorComponentFlags wm = (s.color_mask[0] ? VK_COLOR_COMPONENT_R_BIT : 0) | (s.color_mask[1] ? VK_COLOR_COMPONENT_G_BIT : 0) |
                                    (s.color_mask[2] ? VK_COLOR_COMPONENT_B_BIT : 0) | (s.color_mask[3] ? VK_COLOR_COMPONENT_A_BIT : 0);
@@ -504,11 +584,28 @@ void draw(GLenum mode, GLint first, GLsizei count, GLenum itype, const void* ind
     const bool indexed = itype != 0;
     const bool line_loop = mode == GL_LINE_LOOP;
     std::uint32_t lo = 0, hi = 0;  // the vertices client arrays must hold
-    bool client = false;
-    for (int a = 0; a < kMaxAttribs; ++a)
-        if ((p->attrib_mask & (1u << a)) && s.vao->attribs[a].enabled && !s.vao->attribs[a].buffer) client = true;
+    bool client = false;  // client arrays, or attributes converted on the CPU: the vertex range is needed
+    for (int a = 0; a < kMaxAttribs; ++a) {
+        const VertexAttrib& at = s.vao->attribs[a];
+        if (!(p->attrib_mask & (1u << a)) || !at.enabled) continue;
+        if (!at.buffer || needs_convert(at)) client = true;
+        if (at.divisor > 1 && !vkr::g.caps.instance_divisor) {
+            static int warned = 0;
+            if (warned++ < 2) LOGW("vk: an attribute divisor above 1 is not offered by the device; the draw is skipped");
+            return;
+        }
+    }
+    // GL_PRIMITIVE_RESTART_FIXED_INDEX: Vulkan restarts strips and fans with the same all-ones index;
+    // lists would need a device feature (not asked for), so such draws are skipped, loudly
+    const bool restart = indexed && s.primitive_restart;
+    const std::uint32_t rix = restart_index(itype);
+    if (restart && (mode == GL_POINTS || mode == GL_LINES || mode == GL_TRIANGLES)) {
+        static int warned = 0;
+        if (warned++ < 2) LOGW("vk: primitive restart with a list mode (0x%x) is not carried out; the draw is skipped", mode);
+        return;
+    }
     IndexInfo ix;
-    std::vector<std::uint32_t> loop;  // LINE_LOOP indices
+    std::vector<std::uint32_t> loop;  // LINE_LOOP indices (0xFFFFFFFF: a restart)
     if (indexed) {
         const void* src = index_bytes(s, indices);
         if ((client || line_loop || (itype == GL_UNSIGNED_BYTE && !vkr::g.caps.index_u8)) && !src) return;
@@ -516,13 +613,25 @@ void draw(GLenum mode, GLint first, GLsizei count, GLenum itype, const void* ind
             lo = UINT32_MAX;
             for (GLsizei i = 0; i < count; ++i) {
                 std::uint32_t v = read_index(src, itype, std::size_t(i));
+                if (restart && v == rix) continue;
                 lo = std::min(lo, v);
                 hi = std::max(hi, v);
             }
+            if (lo > hi) return;  // only restart indices
         }
         if (line_loop) {
-            for (GLsizei i = 0; i < count; ++i) loop.push_back(read_index(src, itype, std::size_t(i)));
-            loop.push_back(loop.front());
+            std::size_t start = 0;  // each loop closes on its own first vertex
+            for (GLsizei i = 0; i < count; ++i) {
+                const std::uint32_t v = read_index(src, itype, std::size_t(i));
+                if (restart && v == rix) {
+                    if (loop.size() > start) loop.push_back(loop[start]);
+                    loop.push_back(0xFFFFFFFFu);
+                    start = loop.size();
+                    continue;
+                }
+                loop.push_back(v);
+            }
+            if (loop.size() > start) loop.push_back(loop[start]);
         }
     } else {
         lo = std::uint32_t(first);
@@ -555,21 +664,44 @@ void draw(GLenum mode, GLint first, GLsizei count, GLenum itype, const void* ind
         d.location = std::uint32_t(a);
         d.binding = std::uint32_t(a);
         VkFormat f = at.enabled ? vertex_format(at.size, at.type, at.normalized, at.integer) : VK_FORMAT_UNDEFINED;
-        if (at.enabled && f != VK_FORMAT_UNDEFINED) {
-            const std::uint32_t elem = std::uint32_t(at.size * type_size(at.type));
+        const bool conv = at.enabled && needs_convert(at);
+        if (at.enabled && (f != VK_FORMAT_UNDEFINED || conv)) {
+            const std::uint32_t elem = elem_bytes(at);
             const std::uint32_t stride = at.stride ? std::uint32_t(at.stride) : elem;
-            b.stride = stride;
-            d.format = f;
-            if (at.buffer) {
-                bufs[a] = at.buffer->b.buf;
-                offs[a] = reinterpret_cast<std::uintptr_t>(at.pointer) + VkDeviceSize(base) * stride;
-                at.buffer->last_use = vkr::serial();
-            } else {
-                const std::size_t bytes = std::size_t(hi - base) * stride + elem;
-                vkr::Slice sl = vkr::stream(bytes, 16);
-                std::memcpy(sl.ptr, static_cast<const std::uint8_t*>(at.pointer) + std::size_t(base) * stride, bytes);
+            // the elements the draw reads: vertices base..hi, or (instanced) the instances' own
+            const bool per_instance = at.divisor != 0;
+            const std::uint32_t first_el = per_instance ? 0 : base;
+            const std::uint32_t n_el = per_instance ? std::uint32_t(instances - 1) / at.divisor + 1 : hi - base + 1;
+            if (conv) {
+                const std::uint8_t* src = static_cast<const std::uint8_t*>(at.pointer);
+                if (at.buffer) {
+                    const std::uint8_t* data = at.buffer->shadow.empty() ? at.buffer->b.ptr : at.buffer->shadow.data();
+                    if (!data) return;
+                    src = data + reinterpret_cast<std::uintptr_t>(at.pointer);
+                }
+                const int comps = packed_type(at.type) ? 4 : at.size;
+                vkr::Slice sl = vkr::stream(std::size_t(n_el) * comps * 4, 16);
+                for (std::uint32_t e = 0; e < n_el; ++e)
+                    convert_vertex(src + std::size_t(first_el + e) * stride, at,
+                                   reinterpret_cast<float*>(sl.ptr) + std::size_t(e) * comps);
+                b.stride = std::uint32_t(comps * 4);
+                d.format = vertex_format(comps, GL_FLOAT, false, false);
                 bufs[a] = sl.buf;
                 offs[a] = sl.offset;
+            } else {
+                b.stride = stride;
+                d.format = f;
+                if (at.buffer) {
+                    bufs[a] = at.buffer->b.buf;
+                    offs[a] = reinterpret_cast<std::uintptr_t>(at.pointer) + VkDeviceSize(first_el) * stride;
+                    at.buffer->last_use = vkr::serial();
+                } else {
+                    const std::size_t bytes = std::size_t(n_el - 1) * stride + elem;
+                    vkr::Slice sl = vkr::stream(bytes, 16);
+                    std::memcpy(sl.ptr, static_cast<const std::uint8_t*>(at.pointer) + std::size_t(first_el) * stride, bytes);
+                    bufs[a] = sl.buf;
+                    offs[a] = sl.offset;
+                }
             }
         } else {  // the generic value, as a stride-0 buffer
             vkr::Slice sl = vkr::stream(16, 16);
@@ -591,7 +723,7 @@ void draw(GLenum mode, GLint first, GLsizei count, GLenum itype, const void* ind
         if (line_loop) {
             vkr::Slice sl = vkr::stream(loop.size() * 4, 4);
             for (std::size_t i = 0; i < loop.size(); ++i) {
-                std::uint32_t v = loop[i] - base;
+                std::uint32_t v = restart && loop[i] == 0xFFFFFFFFu ? loop[i] : loop[i] - base;
                 std::memcpy(sl.ptr + i * 4, &v, 4);
             }
             ix.buf = sl.buf;
@@ -605,7 +737,8 @@ void draw(GLenum mode, GLint first, GLsizei count, GLenum itype, const void* ind
                 const void* src = index_bytes(s, indices);
                 vkr::Slice sl = vkr::stream(std::size_t(count) * 2, 4);
                 for (GLsizei i = 0; i < count; ++i) {
-                    std::uint16_t v = std::uint16_t(read_index(src, itype, std::size_t(i)));
+                    const std::uint32_t raw = read_index(src, itype, std::size_t(i));
+                    std::uint16_t v = restart && raw == rix ? std::uint16_t(0xFFFF) : std::uint16_t(raw);
                     std::memcpy(sl.ptr + i * 2, &v, 2);
                 }
                 ix.buf = sl.buf;
@@ -647,7 +780,8 @@ void draw(GLenum mode, GLint first, GLsizei count, GLenum itype, const void* ind
     for (std::size_t i = 0; i < p->p.uniforms.size() && nimg < glsl_vk::kMaxSamplers; ++i) {
         const auto& u = p->p.uniforms[i];
         if (!u.sampler) continue;
-        const int unit = std::clamp(p->sampler_unit[i], 0, kMaxUnits - 1);
+        for (int e = 0; e < u.array && nimg < glsl_vk::kMaxSamplers; ++e) {  // array element e: binding + e
+        const int unit = std::clamp(p->sampler_unit[std::size_t(u.location + e)], 0, kMaxUnits - 1);
         Texture* t = (u.cube ? s.units[unit].cube : s.units[unit].tex2d).get();
         VkDescriptorImageInfo& di = images[nimg];
         di.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -662,14 +796,16 @@ void draw(GLenum mode, GLint first, GLsizei count, GLenum itype, const void* ind
             def.mag_filter = GL_NEAREST;
             di.sampler = sampler_for(def);
         }
-        bindings[nimg++] = u.binding;
+        bindings[nimg++] = u.binding + std::uint32_t(e);
+        }
     }
     if (!g_pass.open && !ensure_pass()) return;  // (only if something above ended it)
 
     if (g_dyn.pipeline != pl || !g_dyn.valid) {
         vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pl);
     }
-    apply_state(cb, s, mode);
+    // restart only means something for indexed strips and fans (lists were refused above)
+    apply_state(cb, s, mode, restart);
     g_dyn.pipeline = pl;
 
     VkWriteDescriptorSet w[1 + glsl_vk::kMaxSamplers];
@@ -694,7 +830,7 @@ void draw(GLenum mode, GLint first, GLsizei count, GLenum itype, const void* ind
     if (nw) vk.vkCmdPushDescriptorSet(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_pipeline_layout, 0, nw, w);
 
     // vertex input, when it changed
-    bool vin_changed = g_dyn.vb.size() != nva || g_dyn.va.size() != nva;
+    bool vin_changed = !g_dyn.vin_set || g_dyn.vb.size() != nva || g_dyn.va.size() != nva;
     for (std::uint32_t i = 0; !vin_changed && i < nva; ++i)
         vin_changed = std::memcmp(&vb[i].binding, &g_dyn.vb[i].binding, sizeof(vb[i]) - offsetof(VkVertexInputBindingDescription2EXT, binding)) ||
                       std::memcmp(&va[i].location, &g_dyn.va[i].location, sizeof(va[i]) - offsetof(VkVertexInputAttributeDescription2EXT, location));
@@ -702,6 +838,7 @@ void draw(GLenum mode, GLint first, GLsizei count, GLenum itype, const void* ind
         vk.vkCmdSetVertexInputEXT(cb, nva, vb, nva, va);
         g_dyn.vb.assign(vb, vb + nva);
         g_dyn.va.assign(va, va + nva);
+        g_dyn.vin_set = true;
     }
     if (nbind) vk.vkCmdBindVertexBuffers2(cb, 0, nbind, bufs, offs, nullptr, nullptr);
 
@@ -736,11 +873,50 @@ Image* read_color(int& w, int& h) {
     return color;
 }
 
+namespace {
+
+// The mip level and layer (cube face) a framebuffer's colour attachment names in the image that
+// read_color/fb_attachments give (a texture's level and face; renderbuffers: 0, 0)
+void color_sub(const std::shared_ptr<Framebuffer>& fb, std::uint32_t& level, std::uint32_t& layer) {
+    level = layer = 0;
+    if (fb && fb->color.tex) {
+        level = std::uint32_t(fb->color.level);
+        layer = std::uint32_t(fb->color.face);
+    }
+}
+
+// One axis of a blit clipped to both images ([0, smax] and [0, dmax]); false: nothing is left.
+// Only the pixels whose source lies inside are written, as GL does.
+bool clip_axis(GLint& s0, GLint& s1, GLint& d0, GLint& d1, int smax, int dmax) {
+    if (s0 == s1 || d0 == d1) return false;
+    double t0 = 0, t1 = 1;
+    auto limit = [&](double a, double b, double lo, double hi) {
+        double ta = (lo - a) / (b - a), tb = (hi - a) / (b - a);
+        if (ta > tb) std::swap(ta, tb);
+        t0 = std::max(t0, ta);
+        t1 = std::min(t1, tb);
+    };
+    limit(s0, s1, 0, smax);
+    limit(d0, d1, 0, dmax);
+    if (t0 >= t1) return false;
+    if (t0 > 0 || t1 < 1) {
+        const double a0 = s0, a1 = s1, b0 = d0, b1 = d1;
+        s0 = GLint(std::lround(a0 + (a1 - a0) * t0));
+        s1 = GLint(std::lround(a0 + (a1 - a0) * t1));
+        d0 = GLint(std::lround(b0 + (b1 - b0) * t0));
+        d1 = GLint(std::lround(b0 + (b1 - b0) * t1));
+    }
+    return s0 != s1 && d0 != d1;
+}
+
+}  // namespace
+
 extern "C" {
 
 static void GL_APIENTRY vk_glClear(GLbitfield mask) {
     GLVK_LOCK;
     State& s = ctx().s;
+    if (s.rasterizer_discard) return;  // GL ES 3.0 4.2.3: clears are discarded too
     if (!s.depth_mask) mask &= ~GLbitfield(GL_DEPTH_BUFFER_BIT);
     if (!(s.front.write & 0xFF)) mask &= ~GLbitfield(GL_STENCIL_BUFFER_BIT);
     const bool any_color = s.color_mask[0] || s.color_mask[1] || s.color_mask[2] || s.color_mask[3];
@@ -816,17 +992,49 @@ static void GL_APIENTRY vk_glDrawArraysInstanced(GLenum mode, GLint first, GLsiz
 
 static void GL_APIENTRY vk_glDrawElementsInstanced(GLenum mode, GLsizei count, GLenum type, const void* indices, GLsizei n) {
     GLVK_LOCK;
+    if (type != GL_UNSIGNED_BYTE && type != GL_UNSIGNED_SHORT && type != GL_UNSIGNED_INT) return set_error(GL_INVALID_ENUM);
     draw(mode, 0, count, type, indices, n);
 }
 
 static void GL_APIENTRY vk_glDrawRangeElements(GLenum mode, GLuint, GLuint, GLsizei count, GLenum type, const void* indices) {
     GLVK_LOCK;
+    if (type != GL_UNSIGNED_BYTE && type != GL_UNSIGNED_SHORT && type != GL_UNSIGNED_INT) return set_error(GL_INVALID_ENUM);
     draw(mode, 0, count, type, indices, 1);
 }
 
 static void GL_APIENTRY vk_glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, void* out) {
     GLVK_LOCK;
     State& s = ctx().s;
+    if (w < 0 || h < 0) return set_error(GL_INVALID_VALUE);
+    // what is carried out: RGBA, BGRA and RGB as bytes, RGB as 565 (others refused, loudly)
+    int out_px = 0;
+    if (type == GL_UNSIGNED_BYTE && (format == GL_RGBA || format == GL_BGRA_EXT)) out_px = 4;
+    else if (type == GL_UNSIGNED_BYTE && format == GL_RGB) out_px = 3;
+    else if (type == GL_UNSIGNED_SHORT_5_6_5 && format == GL_RGB) out_px = 2;
+    if (!out_px) {
+        static int warned = 0;
+        if (warned++ < 2) LOGW("vk: glReadPixels format 0x%x type 0x%x is not carried out", format, type);
+        return set_error(GL_INVALID_OPERATION);
+    }
+    if (!w || !h) return;
+    std::size_t row = std::size_t(w) * out_px;
+    const std::size_t a = std::size_t(std::max(1, s.pack_alignment));
+    row = (row + a - 1) / a * a;
+    const std::size_t total = row * std::size_t(h - 1) + std::size_t(w) * out_px;
+    // into a pixel pack buffer: `out` is an offset in it; the rows are put together here first
+    Buffer* pack = s.pixel_pack.get();
+    std::vector<std::uint8_t> staging;
+    std::uint8_t* dst = static_cast<std::uint8_t*>(out);
+    const std::size_t pack_off = reinterpret_cast<std::uintptr_t>(out);
+    if (pack) {
+        if (pack->mapped || pack_off + total > pack->size) return set_error(GL_INVALID_OPERATION);
+        staging.assign(total, 0);
+        const std::uint8_t* cur = pack->shadow.empty() ? pack->b.ptr : pack->shadow.data();
+        if (cur) std::memcpy(staging.data(), cur + pack_off, total);  // what isn't read stays
+        dst = staging.data();
+    } else if (!dst) {
+        return;
+    }
     int fw, fh;
     Image* img = read_color(fw, fh);
     if (!img) return set_error(GL_INVALID_OPERATION);
@@ -835,25 +1043,28 @@ static void GL_APIENTRY vk_glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, 
         to_layout(*img, img->rest);
         return;
     }
+    std::uint32_t level, layer;
+    color_sub(s.read_fb, level, layer);
     const int px = img->format == VK_FORMAT_R8_UNORM ? 1 : img->format == VK_FORMAT_R8G8_UNORM ? 2
                    : (img->format == VK_FORMAT_R5G6B5_UNORM_PACK16 || img->format == VK_FORMAT_R4G4B4A4_UNORM_PACK16 ||
                       img->format == VK_FORMAT_R5G5B5A1_UNORM_PACK16) ? 2 : 4;
     const std::size_t bytes = std::size_t(x1 - x0) * (y1 - y0) * px;
-    vkr::Buf rb = vkr::buffer_create(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+    vkr::Buf rb = vkr::buffer_create(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true, true);
+    if (!rb.ptr) {
+        to_layout(*img, img->rest);
+        return set_error(GL_OUT_OF_MEMORY);
+    }
     VkBufferImageCopy r{};
-    r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, layer, 1};
     r.imageOffset = {x0, y0, 0};
     r.imageExtent = {std::uint32_t(x1 - x0), std::uint32_t(y1 - y0), 1};
     vk.vkCmdCopyImageToBuffer(vkr::cmd(), img->img.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.buf, 1, &r);
+    vkr::host_read_barrier(vkr::cmd());
     to_layout(*img, img->rest);
     vkr::submit_and_wait();
     cb_reset();
-    // to RGBA8 (or what was asked), rows as GL numbers them (the image's rows already are)
-    const int out_px = format == GL_RGB ? 3 : 4;
-    std::size_t row = std::size_t(w) * out_px;
-    const std::size_t a = std::size_t(std::max(1, s.pack_alignment));
-    row = (row + a - 1) / a * a;
-    auto* dst = static_cast<std::uint8_t*>(out);
+    vkr::buffer_invalidate(rb);
+    // to what was asked, rows as GL numbers them (the image's rows already are)
     for (int yy = y0; yy < y1; ++yy) {
         const std::uint8_t* src = rb.ptr + std::size_t(yy - y0) * (x1 - x0) * px;
         std::uint8_t* d = dst + std::size_t(yy - y) * row + std::size_t(x0 - x) * out_px;
@@ -871,11 +1082,17 @@ static void GL_APIENTRY vk_glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, 
             default: std::memcpy(c, src, 4); break;
             }
             if (format == GL_BGRA_EXT) std::swap(c[0], c[2]);
-            std::memcpy(d, c, std::size_t(out_px));
+            if (out_px == 2) {  // GL_UNSIGNED_SHORT_5_6_5
+                const std::uint16_t v = std::uint16_t(((c[0] * 31 + 127) / 255) << 11 | ((c[1] * 63 + 127) / 255) << 5 |
+                                                      ((c[2] * 31 + 127) / 255));
+                std::memcpy(d, &v, 2);
+            } else {
+                std::memcpy(d, c, std::size_t(out_px));
+            }
         }
     }
-    (void)type;
     vkr::buffer_destroy(rb);
+    if (pack) buffer_write(*pack, pack_off, staging.data(), total);
 }
 
 static void GL_APIENTRY vk_glBlitFramebuffer(GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0, GLint dy0, GLint dx1,
@@ -895,14 +1112,22 @@ static void GL_APIENTRY vk_glBlitFramebuffer(GLint sx0, GLint sy0, GLint sx1, GL
     int sw, sh;
     Image* src = read_color(sw, sh);
     if (!src || !dc) return set_error(GL_INVALID_OPERATION);
-    if (src == dc) {
+    if (src == dc || dc->samples != VK_SAMPLE_COUNT_1_BIT) {
         to_layout(*src, src->rest);
         return set_error(GL_INVALID_OPERATION);
     }
+    // clipped to both images (Vulkan's offsets must lie inside them)
+    if (!clip_axis(sx0, sx1, dx0, dx1, sw, dw) || !clip_axis(sy0, sy1, dy0, dy1, sh, dh)) {
+        to_layout(*src, src->rest);
+        return;
+    }
+    std::uint32_t sl, sf, dl, df;
+    color_sub(s.read_fb, sl, sf);
+    color_sub(s.draw_fb, dl, df);
     to_layout(*dc, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkImageBlit b{};
-    b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    b.dstSubresource = b.srcSubresource;
+    b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, sl, sf, 1};
+    b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, dl, df, 1};
     b.srcOffsets[0] = {sx0, sy0, 0};
     b.srcOffsets[1] = {sx1, sy1, 1};
     b.dstOffsets[0] = {dx0, dy0, 0};

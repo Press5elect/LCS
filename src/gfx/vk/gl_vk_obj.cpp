@@ -24,8 +24,9 @@ Image::~Image() {
     std::vector<VkImageView> views;
     for (VkImageView v : attach_view)
         if (v) views.push_back(v);
-    for (VkImageView v : attach_face)
-        if (v) views.push_back(v);
+    for (const auto& level : attach_face)
+        for (VkImageView v : level)
+            if (v) views.push_back(v);
     vkr::defer([i, views]() mutable {
         for (VkImageView v : views) vk.vkDestroyImageView(vkr::g.dev, v, nullptr);
         vkr::image_destroy(i);
@@ -33,7 +34,8 @@ Image::~Image() {
 }
 
 VkImageView Image::attachment(int level, int face) {
-    VkImageView& v = cube && level == 0 ? attach_face[face] : attach_view[std::min(level, 15)];
+    const int l = std::clamp(level, 0, 15);
+    VkImageView& v = cube ? attach_face[l][std::clamp(face, 0, 5)] : attach_view[l];
     if (v) return v;
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = img.img;
@@ -148,9 +150,12 @@ bool pixel_format(GLenum internal, GLenum format, GLenum type, PixelFormat& o) {
             o.convert = conv;
         }
     };
+    // sRGB textures: sampling decodes them, rendering encodes (as GL)
+    const bool srgb = internal == GL_SRGB8_ALPHA8 || internal == GL_SRGB8;
     // sized ES3 formats first
     switch (internal) {
     case GL_RGBA8: case GL_SRGB8_ALPHA8: format = GL_RGBA; type = GL_UNSIGNED_BYTE; break;
+    case GL_SRGB8: format = GL_RGB; type = GL_UNSIGNED_BYTE; break;
     case GL_RGB8: format = GL_RGB; type = type == GL_UNSIGNED_SHORT_5_6_5 ? type : GL_UNSIGNED_BYTE; break;
     case GL_RGB565: if (!type || type == GL_UNSIGNED_SHORT_5_6_5) { format = GL_RGB; type = GL_UNSIGNED_SHORT_5_6_5; } break;
     case GL_RGBA4: if (!type || type == GL_UNSIGNED_SHORT_4_4_4_4) { format = GL_RGBA; type = GL_UNSIGNED_SHORT_4_4_4_4; } break;
@@ -164,7 +169,7 @@ bool pixel_format(GLenum internal, GLenum format, GLenum type, PixelFormat& o) {
     }
     switch (format) {
     case GL_RGBA:
-        if (type == GL_UNSIGNED_BYTE) { o.vk = VK_FORMAT_R8G8B8A8_UNORM; return true; }
+        if (type == GL_UNSIGNED_BYTE) { o.vk = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM; return true; }
         if (type == GL_UNSIGNED_SHORT_4_4_4_4) { native16(VK_FORMAT_R4G4B4A4_UNORM_PACK16, 2); return true; }
         if (type == GL_UNSIGNED_SHORT_5_5_5_1) { native16(VK_FORMAT_R5G5B5A1_UNORM_PACK16, 3); return true; }
         if (type == GL_FLOAT) { o.vk = VK_FORMAT_R32G32B32A32_SFLOAT; o.src_bytes = o.dst_bytes = 16; return true; }
@@ -174,7 +179,7 @@ bool pixel_format(GLenum internal, GLenum format, GLenum type, PixelFormat& o) {
         if (type == GL_UNSIGNED_BYTE) { o.vk = VK_FORMAT_B8G8R8A8_UNORM; return true; }
         return false;
     case GL_RGB:
-        if (type == GL_UNSIGNED_BYTE) { o.vk = VK_FORMAT_R8G8B8A8_UNORM; o.src_bytes = 3; o.convert = 1; return true; }
+        if (type == GL_UNSIGNED_BYTE) { o.vk = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM; o.src_bytes = 3; o.convert = 1; return true; }
         if (type == GL_UNSIGNED_SHORT_5_6_5) { native16(VK_FORMAT_R5G6B5_UNORM_PACK16, 4); return true; }
         return false;
     case GL_LUMINANCE:
@@ -254,6 +259,24 @@ void convert_row(const PixelFormat& pf, const std::uint8_t* s, std::uint8_t* d, 
             unsigned v = s[0] | (s[1] << 8);
             d[0] = std::uint8_t(((v >> 11) & 31) * 255 / 31); d[1] = std::uint8_t(((v >> 5) & 63) * 255 / 63);
             d[2] = std::uint8_t((v & 31) * 255 / 31); d[3] = 255;
+        }
+        break;
+    case 6:  // RGBA8 -> 4444
+        for (int x = 0; x < w; ++x, s += 4, d += 2) {
+            const unsigned v = unsigned(s[0] >> 4) << 12 | unsigned(s[1] >> 4) << 8 | unsigned(s[2] >> 4) << 4 | unsigned(s[3] >> 4);
+            d[0] = std::uint8_t(v); d[1] = std::uint8_t(v >> 8);
+        }
+        break;
+    case 7:  // RGBA8 -> 5551
+        for (int x = 0; x < w; ++x, s += 4, d += 2) {
+            const unsigned v = unsigned(s[0] >> 3) << 11 | unsigned(s[1] >> 3) << 6 | unsigned(s[2] >> 3) << 1 | unsigned(s[3] >> 7);
+            d[0] = std::uint8_t(v); d[1] = std::uint8_t(v >> 8);
+        }
+        break;
+    case 8:  // RGB8 -> 565
+        for (int x = 0; x < w; ++x, s += 3, d += 2) {
+            const unsigned v = unsigned(s[0] >> 3) << 11 | unsigned(s[1] >> 2) << 5 | unsigned(s[2] >> 3);
+            d[0] = std::uint8_t(v); d[1] = std::uint8_t(v >> 8);
         }
         break;
     case 5:
@@ -361,6 +384,9 @@ namespace {
 void upload(Texture& t, const PixelFormat& pf, int level, int face, int x, int y, int w, int h, const void* pixels,
             std::size_t compressed_size = 0) {
     if (!pixels || w <= 0 || h <= 0 || !t.image) return;
+    if (level < 0 || level >= t.image->levels || x < 0 || y < 0 || x + w > std::max(1, t.image->w >> level) ||
+        y + h > std::max(1, t.image->h >> level))
+        return set_error(GL_INVALID_VALUE);  // outside the level: no copy (Vulkan would write out of bounds)
     const State& s = ctx().s;
     std::size_t bytes;
     if (pf.compressed) {
@@ -565,7 +591,7 @@ void buffer_write(Buffer& b, std::size_t off, const void* data, std::size_t n) {
         std::memcpy(nb.ptr, b.shadow.data(), b.size);
         buf_put_later(b.b);
         b.b = nb;
-        b.last_use = 0;
+        b.last_use = b.last_write = 0;
         ++g_stats.renames;
         return;
     }
@@ -577,6 +603,7 @@ void buffer_write(Buffer& b, std::size_t off, const void* data, std::size_t n) {
     VkBufferCopy c{sl.offset, off, n};
     vk.vkCmdCopyBuffer(vkr::cmd(), sl.buf, b.b.buf, 1, &c);
     vkr::memory_barrier(vkr::cmd());
+    b.last_use = b.last_write = vkr::serial();  // the GPU writes it: no CPU access until this frame is done
     ++g_stats.splits;
 }
 
@@ -613,11 +640,19 @@ static void GL_APIENTRY vk_glDeleteTextures(GLsizei n, const GLuint* t) {
     for (GLsizei i = 0; i < n; ++i) {
         if (!t[i]) continue;
         auto tex = g_shared.textures.get(t[i]);
-        if (tex)
+        if (tex) {
             for (Unit& u : s.units) {
                 if (u.tex2d == tex) u.tex2d = nullptr;
                 if (u.cube == tex) u.cube = nullptr;
             }
+            for (auto* fbp : {&s.draw_fb, &s.read_fb})  // attached to a bound framebuffer: detached first
+                if (*fbp)
+                    for (Attachment* a : {&(*fbp)->color, &(*fbp)->depth, &(*fbp)->stencil})
+                        if (a->tex == tex) {
+                            *a = Attachment{};
+                            ++(*fbp)->version;
+                        }
+        }
         g_shared.textures.map.erase(t[i]);
     }
 }
@@ -664,14 +699,31 @@ static void GL_APIENTRY vk_glTexImage2D(GLenum target, GLint level, GLint intern
 static void GL_APIENTRY vk_glTexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsizei w, GLsizei h,
                                            GLenum format, GLenum type, const void* pixels) {
     GLVK_LOCK;
+    if (level < 0 || level > 15) return set_error(GL_INVALID_VALUE);
     auto t = texture_for(target);
     if (!t || !t->image || !(t->defined & (1u << level))) return set_error(GL_INVALID_OPERATION);
     PixelFormat pf;
     // the texture's own format decides the image; the given format/type the source texels
     if (!pixel_format(t->internal, format, type, pf) || pf.vk != t->image->format) {
         PixelFormat own;
-        if (!pixel_format(GL_NONE, format, type, pf) || !pixel_format(t->internal, GL_NONE, GL_NONE, own) ||
-            pf.vk != t->image->format) {
+        bool ok = pixel_format(GL_NONE, format, type, pf) && pixel_format(t->internal, GL_NONE, GL_NONE, own);
+        if (ok && pf.vk != t->image->format) {
+            // 8-bit texels into a packed 16-bit image (ES 3: RGB565, RGBA4 and RGB5_A1 take GL_UNSIGNED_BYTE)
+            const VkFormat img = t->image->format;
+            int conv = 0;
+            if (type == GL_UNSIGNED_BYTE && format == GL_RGBA && img == VK_FORMAT_R4G4B4A4_UNORM_PACK16) conv = 6;
+            else if (type == GL_UNSIGNED_BYTE && format == GL_RGBA && img == VK_FORMAT_R5G5B5A1_UNORM_PACK16) conv = 7;
+            else if (type == GL_UNSIGNED_BYTE && format == GL_RGB && img == VK_FORMAT_R5G6B5_UNORM_PACK16) conv = 8;
+            if (conv) {
+                pf.vk = img;
+                pf.convert = conv;
+                pf.src_bytes = conv == 8 ? 3 : 4;
+                pf.dst_bytes = 2;
+            } else {
+                ok = false;
+            }
+        }
+        if (!ok) {
             static int warned = 0;
             if (warned++ < 8)
                 LOGW("vk: glTexSubImage2D 0x%x/0x%x into a 0x%x texture not carried out", format, type, t->internal);
@@ -709,6 +761,8 @@ static void GL_APIENTRY vk_glTexStorage2D(GLenum target, GLsizei levels, GLenum 
     PixelFormat pf;
     if (!t || t->immutable) return set_error(GL_INVALID_OPERATION);
     if (!pixel_format(internal, GL_NONE, GL_NONE, pf)) return set_error(GL_INVALID_ENUM);
+    if (levels < 1 || w < 1 || h < 1) return set_error(GL_INVALID_VALUE);
+    if (levels > full_levels(w, h)) return set_error(GL_INVALID_OPERATION);
     auto n = image_new(pf.vk, w, h, levels, target == GL_TEXTURE_CUBE_MAP, VK_SAMPLE_COUNT_1_BIT, texture_usage(pf.vk, pf.depth));
     if (!n) return set_error(GL_OUT_OF_MEMORY);
     t->image = n;
@@ -719,7 +773,6 @@ static void GL_APIENTRY vk_glTexStorage2D(GLenum target, GLsizei levels, GLenum 
     t->internal = internal;
     t->swizzle = pf.swizzle;
     t->defined = levels >= 32 ? ~0u : ((1u << levels) - 1);
-    t->max_level = std::min(t->max_level, levels - 1);
 }
 
 static void tex_param(GLenum target, GLenum pname, float f, GLint i) {
@@ -777,6 +830,7 @@ static void GL_APIENTRY vk_glGetTexLevelParameteriv(GLenum target, GLint level, 
     GLVK_LOCK;
     auto t = texture_for(target);
     if (!t) return set_error(GL_INVALID_OPERATION);
+    if (level < 0 || level > 15) return set_error(GL_INVALID_VALUE);
     const bool has = t->image && (t->defined & (1u << level));
     switch (pname) {
     case GL_TEXTURE_WIDTH: *v = has ? std::max(1, t->w >> level) : 0; break;
@@ -792,7 +846,7 @@ static void GL_APIENTRY vk_glGenerateMipmap(GLenum target) {
     auto t = texture_for(target);
     if (!t || !t->image || !(t->defined & 1u)) return set_error(GL_INVALID_OPERATION);
     const int n = full_levels(t->w, t->h);
-    if (t->image->levels < n && !ensure_image(*t, t->image->format, false, n - 1, std::max(1, t->w >> (n - 1)),
+    if (t->image->levels < n && !ensure_image(*t, t->image->format, t->image->aspect != VK_IMAGE_ASPECT_COLOR_BIT, n - 1, std::max(1, t->w >> (n - 1)),
                                                std::max(1, t->h >> (n - 1))))
         return set_error(GL_OUT_OF_MEMORY);
     Image& img = *t->image;
@@ -875,7 +929,7 @@ static void GL_APIENTRY vk_glBufferData(GLenum target, GLsizeiptr size, const vo
     if (!b.b.buf || in_flight(b) || pool_size(n) != b.b.size) {
         buf_put_later(b.b);
         b.b = buf_get(n);
-        b.last_use = 0;
+        b.last_use = b.last_write = 0;
         if (!b.b.buf) {
             b.size = 0;
             return set_error(GL_OUT_OF_MEMORY);
@@ -929,18 +983,20 @@ static void* GL_APIENTRY vk_glMapBufferRange(GLenum target, GLintptr off, GLsize
     b.map_offset = std::size_t(off);
     b.map_length = std::size_t(len);
     b.map_copy.resize(b.map_length);
-    if (access & GL_MAP_READ_BIT) {
+    // the current contents: read, or kept where the game doesn't write (unless it invalidates)
+    if ((access & GL_MAP_READ_BIT) || !(access & (GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT))) {
         if (!b.shadow.empty()) {
             std::memcpy(b.map_copy.data(), b.shadow.data() + off, b.map_length);
         } else {
-            if (in_flight(b)) {
+            // the GPU only reads buffers, except the copies buffer_write records
+            const bool wait = (access & GL_MAP_READ_BIT) ? in_flight(b) : b.last_write > vkr::completed_serial();
+            if (wait) {
                 end_pass();
                 vkr::submit_and_wait();
+                cb_reset();
             }
             std::memcpy(b.map_copy.data(), b.b.ptr + off, b.map_length);
         }
-    } else if (!(access & (GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT)) && !b.shadow.empty()) {
-        std::memcpy(b.map_copy.data(), b.shadow.data() + off, b.map_length);  // what isn't written stays
     }
     return b.map_copy.data();
 }
@@ -950,7 +1006,7 @@ static void GL_APIENTRY vk_glFlushMappedBufferRange(GLenum target, GLintptr off,
     auto* slot = buffer_binding(target);
     if (!slot || !*slot || !(*slot)->mapped) return set_error(GL_INVALID_OPERATION);
     Buffer& b = **slot;
-    if (off < 0 || std::size_t(off + len) > b.map_length) return set_error(GL_INVALID_VALUE);
+    if (off < 0 || len < 0 || std::size_t(off + len) > b.map_length) return set_error(GL_INVALID_VALUE);
     buffer_write(b, b.map_offset + std::size_t(off), b.map_copy.data() + off, std::size_t(len));
 }
 
@@ -1035,9 +1091,9 @@ bool renderbuffer_format(GLenum internal, VkFormat& f, VkImageAspectFlags& aspec
     aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     switch (internal) {
     case GL_RGBA4: case GL_RGB5_A1: case GL_RGB565: case GL_RGBA8: case GL_RGB8: case GL_RGBA: case GL_RGB:
-    case GL_SRGB8_ALPHA8:
         f = VK_FORMAT_R8G8B8A8_UNORM;
         return true;
+    case GL_SRGB8_ALPHA8: f = VK_FORMAT_R8G8B8A8_SRGB; return true;
     case GL_R8: f = VK_FORMAT_R8_UNORM; return true;
     case GL_RG8: f = VK_FORMAT_R8G8_UNORM; return true;
     case GL_DEPTH_COMPONENT16: case GL_DEPTH_COMPONENT24: case GL_DEPTH_COMPONENT32F: case GL_DEPTH_COMPONENT:
@@ -1323,7 +1379,8 @@ void fb_attachments(const std::shared_ptr<Framebuffer>& fb, Image*& color, VkIma
                              VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
         depth = d.ms.get();
     }
-    if (depth) depth_view = depth->attachment(d.tex ? d.level : 0, d.tex ? d.face : 0);
+    const bool own = depth && depth != d.ms.get() && d.tex;  // the texture's level and face (the MS image has one)
+    if (depth) depth_view = depth->attachment(own ? d.level : 0, own ? d.face : 0);
 }
 
 // ---- shaders and programs ---------------------------------------------------------------------
@@ -1569,7 +1626,6 @@ static void GL_APIENTRY vk_glLinkProgram(GLuint prog) {
     p.blob.assign(p.p.block_size, 0);
     p.blob_dirty = true;
     p.blob_serial = 0;
-    p.sampler_unit.assign(p.p.uniforms.size(), 0);
     p.locations.clear();
     p.location_of.clear();
     for (std::size_t i = 0; i < p.p.uniforms.size(); ++i) {
@@ -1582,6 +1638,7 @@ static void GL_APIENTRY vk_glLinkProgram(GLuint prog) {
         p.location_of[u.name] = u.location;
         if (u.array > 1 || true) p.location_of[u.name + "[0]"] = u.location;
     }
+    p.sampler_unit.assign(p.locations.size(), 0);
     p.attrib_mask = 0;
     for (const auto& a : p.p.attributes)
         for (int k = 0; k < attrib_slots(a.gl_type); ++k)
@@ -1711,6 +1768,7 @@ namespace {
 // Writes `count` elements from location `loc` of the current program: `comps` values each,
 // floats or ints. Matrices: `cols` columns of `rows` floats.
 void set_uniform(GLint loc, GLsizei count, int comps, const float* f, const GLint* iv, int cols = 0, int rows = 0) {
+    if (count < 0) return set_error(GL_INVALID_VALUE);
     if (loc < 0) return;
     State& s = ctx().s;
     Program* p = s.program.get();
@@ -1719,13 +1777,25 @@ void set_uniform(GLint loc, GLsizei count, int comps, const float* f, const GLin
         return set_error(GL_INVALID_OPERATION);
     const auto [ui, e0] = p->locations[std::size_t(loc)];
     const glsl_vk::Uniform& u = p->p.uniforms[std::size_t(ui)];
-    if (u.sampler) {
-        if (!iv) return set_error(GL_INVALID_OPERATION);
-        p->sampler_unit[std::size_t(ui)] = iv[0];
-        return;
+    if (count > 1 && u.array == 1) return set_error(GL_INVALID_OPERATION);
+    // the call must fit the uniform's type; GL writes nothing otherwise (INVALID_OPERATION)
+    const bool is_bool = u.gl_type >= GL_BOOL && u.gl_type <= GL_BOOL_VEC4;
+    bool fits;
+    if (u.sampler) fits = iv && comps == 1 && !cols;
+    else if (cols) fits = !u.is_int && u.columns == cols && u.rows == rows;
+    else fits = u.columns == 1 && u.rows == comps && (iv ? u.is_int : (!u.is_int || is_bool));
+    if (!fits) {
+        static int warned = 0;
+        if (warned++ < 8)
+            LOGW("vk: glUniform (%d values%s) for %s (%s) not carried out: the type differs", cols ? cols * rows : comps,
+                 iv ? ", int" : "", u.name.c_str(), glsl_vk::type_name(u.gl_type));
+        return set_error(GL_INVALID_OPERATION);
     }
     const int n = std::min<int>(count, u.array - e0);
-    if (count > 1 && u.array == 1) return set_error(GL_INVALID_OPERATION);
+    if (u.sampler) {  // one unit per element
+        for (int e = 0; e < n; ++e) p->sampler_unit[std::size_t(loc + e)] = iv[e];
+        return;
+    }
     for (int e = 0; e < n; ++e) {
         std::uint8_t* dst = p->blob.data() + u.offset + std::size_t(e0 + e) * u.stride;
         if (cols) {
@@ -1786,8 +1856,8 @@ static void get_uniform(GLuint prog, GLint loc, float* f, GLint* iv) {
     const auto [ui, e] = p->locations[std::size_t(loc)];
     const auto& u = p->p.uniforms[std::size_t(ui)];
     if (u.sampler) {
-        if (f) *f = float(p->sampler_unit[std::size_t(ui)]);
-        if (iv) *iv = p->sampler_unit[std::size_t(ui)];
+        if (f) *f = float(p->sampler_unit[std::size_t(loc)]);
+        if (iv) *iv = p->sampler_unit[std::size_t(loc)];
         return;
     }
     const std::uint8_t* src = p->blob.data() + u.offset + std::size_t(e) * u.stride;
@@ -1826,18 +1896,26 @@ void copy_to_texture(Texture& t, int level, int face, int dx, int dy, int x, int
     if (!src) return set_error(GL_INVALID_OPERATION);
     // the part of the rectangle inside the framebuffer (outside: undefined in GL)
     const int x0 = std::max(0, x), y0 = std::max(0, y), x1 = std::min(fw, x + w), y1 = std::min(fh, y + h);
+    // the read framebuffer's level and cube face (a texture attachment's)
+    int src_level = 0, src_face = 0;
+    if (const auto& rfb = ctx().s.read_fb; rfb && rfb->color.tex) {
+        src_level = rfb->color.level;
+        src_face = rfb->color.face;
+    }
     Image& dst = *t.image;
-    if (x1 > x0 && y1 > y0 && &dst != src) {
-        to_layout(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    const bool same = &dst == src;  // another level or face of the image read: both in GENERAL
+    if (x1 > x0 && y1 > y0 && !(same && src_level == level && src_face == face)) {
+        const VkImageLayout sl = same ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        const VkImageLayout dl = same ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        to_layout(dst, dl);
         VkImageBlit b{};
-        b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, std::uint32_t(src_level), std::uint32_t(src_face), 1};
         b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, std::uint32_t(level), std::uint32_t(face), 1};
         b.srcOffsets[0] = {x0, y0, 0};
         b.srcOffsets[1] = {x1, y1, 1};
         b.dstOffsets[0] = {dx + (x0 - x), dy + (y0 - y), 0};
         b.dstOffsets[1] = {dx + (x1 - x), dy + (y1 - y), 1};
-        vk.vkCmdBlitImage(vkr::cmd(), src->img.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.img.img,
-                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_NEAREST);
+        vk.vkCmdBlitImage(vkr::cmd(), src->img.img, sl, dst.img.img, dl, 1, &b, VK_FILTER_NEAREST);
         to_layout(dst, dst.rest);
     }
     to_layout(*src, src->rest);
@@ -1853,11 +1931,19 @@ static void GL_APIENTRY vk_glCopyTexImage2D(GLenum target, GLint level, GLenum i
     PixelFormat pf;
     GLenum fmt = internal == GL_RGBA8 ? GL_RGBA : internal == GL_RGB8 ? GL_RGB : internal;
     if (!pixel_format(internal, fmt, GL_UNSIGNED_BYTE, pf) || pf.depth) return set_error(GL_INVALID_ENUM);
-    if (pf.vk == VK_FORMAT_R8G8B8A8_UNORM && pf.convert == 1) pf.convert = 0;  // RGB: alpha 1 from the swizzle below
+    const bool rgb = pf.convert == 1;
+    if (rgb) pf.convert = 0;  // RGB: alpha 1 from the swizzle below
+    if (fmt == GL_ALPHA || fmt == GL_LUMINANCE_ALPHA) {
+        // a blit can't move alpha into the red channel: the colour image whole, read through a swizzle
+        const VkComponentSwizzle l = fmt == GL_ALPHA ? VK_COMPONENT_SWIZZLE_ZERO : VK_COMPONENT_SWIZZLE_R;
+        pf.vk = VK_FORMAT_R8G8B8A8_UNORM;
+        pf.src_bytes = pf.dst_bytes = 4;
+        pf.swizzle = {l, l, l, VK_COMPONENT_SWIZZLE_A};
+    }
     tex_image(target, level, internal, w, h, pf, nullptr, 0);
     auto t = texture_for(target);
     if (!t || !t->image) return;
-    if (fmt == GL_RGB && pf.vk == VK_FORMAT_R8G8B8A8_UNORM) {
+    if (rgb) {
         t->swizzle = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
                       VK_COMPONENT_SWIZZLE_ONE};
         t->view_levels = -1;
@@ -1868,6 +1954,7 @@ static void GL_APIENTRY vk_glCopyTexImage2D(GLenum target, GLint level, GLenum i
 static void GL_APIENTRY vk_glCopyTexSubImage2D(GLenum target, GLint level, GLint dx, GLint dy, GLint x, GLint y, GLsizei w,
                                                GLsizei h) {
     GLVK_LOCK;
+    if (level < 0 || level > 15) return set_error(GL_INVALID_VALUE);
     auto t = texture_for(target);
     if (!t || !t->image || !(t->defined & (1u << level))) return set_error(GL_INVALID_OPERATION);
     copy_to_texture(*t, level, face_of(target), dx, dy, x, y, w, h);

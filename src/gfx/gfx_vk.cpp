@@ -11,7 +11,9 @@
 #include "gfx/vk/gl_vk.h"
 #include "gfx/vk/vk_dev.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <vector>
 
 #if defined(__PROSPERO__)
@@ -38,11 +40,15 @@ struct Display {
     PFN_vkGetSwapchainImagesKHR images_get = nullptr;
     PFN_vkAcquireNextImageKHR acquire = nullptr;
     PFN_vkQueuePresentKHR present = nullptr;
+    PFN_vkGetPhysicalDeviceSurfaceFormatsKHR formats = nullptr;
+    PFN_vkDestroySwapchainKHR swapchain_destroy = nullptr;
+    PFN_vkDestroySurfaceKHR surface_destroy = nullptr;
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
     std::vector<VkImage> images;
     VkExtent2D extent{};
-    VkSemaphore acquired[vkr::kFrames + 1] = {}, rendered[8] = {};
+    VkSemaphore acquired[vkr::kFrames + 1] = {};
+    std::vector<VkSemaphore> rendered;  // per swapchain image
     unsigned frame = 0;
 } g_disp;
 
@@ -58,15 +64,18 @@ bool display_init() {
     d.images_get = reinterpret_cast<PFN_vkGetSwapchainImagesKHR>(gd("vkGetSwapchainImagesKHR"));
     d.acquire = reinterpret_cast<PFN_vkAcquireNextImageKHR>(gd("vkAcquireNextImageKHR"));
     d.present = reinterpret_cast<PFN_vkQueuePresentKHR>(gd("vkQueuePresentKHR"));
+    d.formats = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceFormatsKHR>(gi("vkGetPhysicalDeviceSurfaceFormatsKHR"));
+    d.swapchain_destroy = reinterpret_cast<PFN_vkDestroySwapchainKHR>(gd("vkDestroySwapchainKHR"));
+    d.surface_destroy = reinterpret_cast<PFN_vkDestroySurfaceKHR>(gi("vkDestroySurfaceKHR"));
     if (!d.props || !d.modes || !d.surface_create || !d.caps || !d.swapchain_create || !d.images_get || !d.acquire || !d.present) {
         LOGE("gfx: the display commands are missing");
         return false;
     }
     VkDisplayPropertiesKHR disp;
     std::uint32_t n = 1;
-    if (d.props(vkr::g.phys, &n, &disp) != VK_SUCCESS && n != 1) return false;
-    if (n < 1) {
-        LOGE("gfx: no display");
+    const VkResult pr = d.props(vkr::g.phys, &n, &disp);  // the first display (VK_INCOMPLETE: there are more)
+    if ((pr != VK_SUCCESS && pr != VK_INCOMPLETE) || n < 1) {
+        LOGE("gfx: no display (%d)", int(pr));
         return false;
     }
     std::uint32_t nm = 0;
@@ -93,11 +102,36 @@ bool display_init() {
         return false;
     }
     d.extent = m.parameters.visibleRegion;
+    // what the surface allows: image count, size, transfer use and a format the blit can write
+    VkSurfaceCapabilitiesKHR caps{};
+    if (d.caps(vkr::g.phys, d.surface, &caps) != VK_SUCCESS) {
+        LOGE("gfx: the display surface's capabilities could not be read");
+        return false;
+    }
+    if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+        LOGE("gfx: the display's images can't be written by a transfer");
+        return false;
+    }
+    std::uint32_t count = std::max(3u, caps.minImageCount);
+    if (caps.maxImageCount) count = std::min(count, caps.maxImageCount);
+    if (caps.currentExtent.width != 0xFFFFFFFFu) d.extent = caps.currentExtent;
+    VkSurfaceFormatKHR fmt{VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
+    std::uint32_t nf = 0;
+    if (d.formats && d.formats(vkr::g.phys, d.surface, &nf, nullptr) == VK_SUCCESS && nf) {
+        std::vector<VkSurfaceFormatKHR> fs(nf);
+        d.formats(vkr::g.phys, d.surface, &nf, fs.data());
+        fmt = fs[0];
+        for (const auto& f : fs)
+            if (f.format == VK_FORMAT_B8G8R8A8_UNORM || f.format == VK_FORMAT_R8G8B8A8_UNORM) {
+                fmt = f;
+                break;
+            }
+    }
     VkSwapchainCreateInfoKHR sc{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     sc.surface = d.surface;
-    sc.minImageCount = 3;
-    sc.imageFormat = VK_FORMAT_B8G8R8A8_UNORM;
-    sc.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    sc.minImageCount = count;
+    sc.imageFormat = fmt.format;
+    sc.imageColorSpace = fmt.colorSpace;
     sc.imageExtent = d.extent;
     sc.imageArrayLayers = 1;
     sc.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -116,9 +150,27 @@ bool display_init() {
     d.images_get(vkr::g.dev, d.swapchain, &ni, d.images.data());
     VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     for (auto& s : d.acquired) vk.vkCreateSemaphore(vkr::g.dev, &sci, nullptr, &s);
-    for (std::uint32_t i = 0; i < ni && i < 8; ++i) vk.vkCreateSemaphore(vkr::g.dev, &sci, nullptr, &d.rendered[i]);
-    LOGI("gfx: display %ux%u at %.3f Hz, %u images", d.extent.width, d.extent.height, m.parameters.refreshRate / 1000.0, ni);
+    d.rendered.assign(ni, VK_NULL_HANDLE);
+    for (auto& s : d.rendered) vk.vkCreateSemaphore(vkr::g.dev, &sci, nullptr, &s);
+    LOGI("gfx: display %ux%u at %.3f Hz, %u images (format %d)", d.extent.width, d.extent.height,
+         m.parameters.refreshRate / 1000.0, ni, int(fmt.format));
     return true;
+}
+
+void display_destroy() {  // after the device is idle
+    Display& d = g_disp;
+    for (auto& s : d.acquired) {
+        if (s) vk.vkDestroySemaphore(vkr::g.dev, s, nullptr);
+        s = VK_NULL_HANDLE;
+    }
+    for (auto& s : d.rendered)
+        if (s) vk.vkDestroySemaphore(vkr::g.dev, s, nullptr);
+    d.rendered.clear();
+    if (d.swapchain && d.swapchain_destroy) d.swapchain_destroy(vkr::g.dev, d.swapchain, nullptr);
+    d.swapchain = VK_NULL_HANDLE;
+    if (d.surface && d.surface_destroy) d.surface_destroy(vkr::g.instance, d.surface, nullptr);
+    d.surface = VK_NULL_HANDLE;
+    d.images.clear();
 }
 #endif
 
@@ -147,7 +199,10 @@ bool init(int w, int h) {
 }
 
 void shutdown() {
-    glvk::shutdown();
+    glvk::shutdown();  // waits for the device to be idle
+#if defined(__PROSPERO__)
+    if (vkr::g.dev) display_destroy();
+#endif
     vkr::destroy();
 }
 
@@ -201,15 +256,16 @@ void present() {
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) LOGW("gfx: present failed (%d)", int(r));
     ++d.frame;
     const auto t3 = clock::now();
-    g_times.flush_ms = std::chrono::duration<double, std::milli>(t2 - t1).count();
-    g_times.gpu_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-    g_times.present_ms = std::chrono::duration<double, std::milli>(t3 - t2).count();
+    // submit_frame waits for the frame two back (the GPU); acquiring and presenting wait for the display
+    g_times.flush_ms = 0;
+    g_times.gpu_ms = std::chrono::duration<double, std::milli>(t2 - t1).count();
+    g_times.present_ms = std::chrono::duration<double, std::milli>((t1 - t0) + (t3 - t2)).count();
 #else
     (void)f;
     glvk::submit_frame(VK_NULL_HANDLE, 0, VK_NULL_HANDLE);  // waits for the frame two back
     const auto t1 = clock::now();
-    g_times.flush_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-    g_times.gpu_ms = g_times.present_ms = 0;
+    g_times.gpu_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    g_times.flush_ms = g_times.present_ms = 0;
 #endif
     static int frames = 0;
     if (++frames % 600 == 0) {
