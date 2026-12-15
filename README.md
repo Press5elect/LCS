@@ -119,7 +119,8 @@ again once, at the first start of this version (the menu's own choices are kept 
 | Setting | What it does |
 | --- | --- |
 | `render_scale=F` | The 3D scene's resolution as a share of the display's (default 1; 2: twice the width and height, supersampled). |
-| `draw_distance=F` | The game's draw distance (default: its own, 1.0 on High; above 1 draws farther). |
+| `draw_distance=F` | The game's draw distance: how far away the scene is cut off (default: its own, from the detail level and the weather; above 1 draws farther). The Android version has its own setting for it (1.0 on High); the iOS version has none, so there the title multiplies the weather's far clip (up to 2000 units) by it. Also Options > Display > Enhancements, at once. Not yet tried on a console in the iOS version. |
+| `detail_distance=F` | The detail distance: how far detailed buildings and objects are drawn before the game's simple far versions (LOD models) replace them, as a factor on the detail level's own distance (default 0: the game's own; 1.5, 2 or 3). Both versions: the camera's LOD multiplier (70 / field of view, times 3 on High) times this. The spawning distance of people and cars stays the game's. Also in the game's menu, at once. Not yet tried on a console. |
 | `msaa=N` | Multisample anti-aliasing on the 3D scene, 2, 4 or 8 samples (default 0: off; not yet tried on a console). |
 | `smaa=1` | SMAA (preset High) on the finished picture, menus and HUD included (default 0: off; not yet tried on a console). |
 | `texture_upscale=N` | The game's textures remade at 2x, 4x or 6x on the GPU by RTE (default 0: off; not yet tried on a console). See below. |
@@ -144,7 +145,7 @@ panel shows those in amber).
 The same settings are also in the game's own Options menu (`menu_settings=0`, or the panel's
 "Settings in the game's menu" set to Off, takes them out at the next start), drawn and changed by the game's frontend in its
 font and with its sounds, as if the game had them: Options > Display has an Enhancements row,
-leading to a page with the graphics settings (SMAA, MSAA, 3D resolution, draw distance, texture
+leading to a page with the graphics settings (SMAA, MSAA, 3D resolution, draw distance, detail distance, texture
 filtering, texture upscaling and its filter, frame rate), Options > Game Settings has the
 others (the cheats entry, this setting, glthread, the game thread's core, the performance log) and
 a More Settings row, leading to the 60 fps fixes (and any row Game Settings has no room for), and Options > Controls has

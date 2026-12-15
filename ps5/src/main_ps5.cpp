@@ -19,6 +19,7 @@
 //   render_scale=F  the 3D scene's resolution as a share of the display's (default 1: the display's full
 //                   resolution; 2: twice the width and height, supersampled; the game alone drew it at a quarter)
 //   draw_distance=F the game's draw distance (default: its own, 1.0 on High detail; above 1 draws farther)
+//   detail_distance=F how far detailed models are drawn before the far (LOD) ones, a factor (default 0: the game's)
 //   msaa=N          multisample anti-aliasing on the 3D scene, 2, 4 or 8 samples (default 0: off; untested on
 //                   a console)
 //   cheats=0        no Cheats entry in the pause menu (default: there, leading to the game's own cheats page)

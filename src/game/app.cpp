@@ -59,6 +59,10 @@ std::function<void()> g_quit;
 // display settings an earlier build saved at the Low detail it then chose.
 gaddr g_detail = 0, g_draw_dist = 0, g_reflections = 0, g_shadows = 0, g_perf_index = 0, g_legal_state = 0;
 float g_force_draw_distance = 0;
+// CRenderer::ms_lodDistScale, the detail distance's factor on the camera's LOD multiplier
+// (CCamera::Process: LODDistMultiplier *= dvLodDistanceScale * ms_lodDistScale); the game's own
+// value is kept while the setting detail_distance holds it and put back when it is Game again
+gaddr g_lod_scale = 0;
 std::string g_files_dir;
 bool g_detail_checked = false;
 
@@ -757,6 +761,8 @@ void use_console_detail(const Config& cfg) {
     g_perf_index = g_game->find("g_AndroidPerfIndex");
     g_legal_state = g_game->find("legalScreenState");
     g_force_draw_distance = cfg.draw_distance;
+    g_lod_scale = g_game->find("_ZN9CRenderer15ms_lodDistScaleE");
+    if (!g_lod_scale) LOGW("app: CRenderer::ms_lodDistScale not found: the detail distance stays the game's");
     g_files_dir = cfg.files_dir;
     if (!g_detail || !g_draw_dist || !g_perf_index || !g_legal_state)
         LOGW("app: detail settings not all found (detail %d, draw distance %d, device class %d, title screen %d)",
@@ -905,6 +911,24 @@ void frame(float ms) {
         u32 dd;
         std::memcpy(&dd, &g_force_draw_distance, 4);
         mem::write<u32>(g_draw_dist, dd);
+    }
+    if (g_lod_scale) {
+        static bool s_held = false;
+        static u32 s_game = 0;
+        const float f = game_fixes::g_detail_distance.load(std::memory_order_relaxed);
+        if (f > 0) {
+            if (!s_held) s_game = mem::read<u32>(g_lod_scale);
+            s_held = true;
+            float game;
+            std::memcpy(&game, &s_game, 4);
+            const float v = game * game_fixes::distance_factor(game_fixes::g_detail_distance, "detail distance");
+            u32 b;
+            std::memcpy(&b, &v, 4);
+            mem::write<u32>(g_lod_scale, b);
+        } else if (s_held) {
+            mem::write<u32>(g_lod_scale, s_game);
+            s_held = false;
+        }
     }
     Cpu::current().call(g_draw, {jni::env(), jni::find_class(kJniLib), bits});
     check_detail_once();

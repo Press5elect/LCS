@@ -317,6 +317,46 @@ void fix_rolling_resistance(const macho::Image& game) {
     LOGI("app: rolling resistance fix in place for cars and bikes (the setting rolling_fix turns it on)");
 }
 
+// ---- Draw distance and detail distance (core/game_fixes.h) -------------------------------------
+// File addresses:
+// - The far clip: twice a frame the game sets the scene camera's far clip to the weather's
+//   (CTimeCycle at *0x1003c7f90, +0x2b8c), with ldr s0 at 0x1000d3938 and 0x1000d40f4 and then
+//   RslCameraSetFarClipPlane (0x10026df68). The iOS build has no draw distance of its own; each ldr
+//   becomes a call to the title that loads the same value times the setting draw_distance.
+// - The LOD distance: CCamera::Process (TheCamera at 0x10069f3d0) multiplies LODDistMultiplier
+//   (+0xf0, after copying it to the spawning distance at +0xf4) by the scale at 0x1003c7f08 (the
+//   ms_lodDistScale of this build, from the game's preference at 0x1006172b0) and the detail level's
+//   at 0x10069f3c4 (3 on High), loading the first with ldr s1 at 0x10019bf0c. That ldr becomes a
+//   call to the title that loads it times the setting detail_distance. Measured on the PC (High):
+//   the scale 1, the detail level's 3, LODDistMultiplier 3 to 4, the far clip 2000 in clear weather.
+// Every instruction is checked first; any other version keeps the game's own distances.
+void use_draw_distance(const macho::Image& game) {
+    auto at = [&](u64 file) { return static_cast<u32*>(mem::g2h(gaddr(game.to_guest(file)))); };
+    constexpr u64 kFar[2] = {0x1000d3938ull, 0x1000d40f4ull}, kLod = 0x10019bf0cull;
+    constexpr u32 kLdrFar = 0xbd6b8d00u;  // ldr s0, [x8, #0x2b8c]
+    constexpr u32 kLdrLod = 0xbd400101u;  // ldr s1, [x8]
+    const u32* lod = at(kLod - 8);
+    const bool ok = *at(kFar[0]) == kLdrFar && at(kFar[0])[1] == 0x9406698bu && *at(kFar[1]) == kLdrFar &&
+                    at(kFar[1])[1] == 0x9406679cu && lod[0] == 0x90001168u && lod[1] == 0x913c2108u &&
+                    lod[2] == kLdrLod && lod[4] == 0xbd43c502u;
+    if (!ok) {
+        LOGW("app: draw distance: the far clip and LOD code are not what this version has; the game's own distances stay");
+        return;
+    }
+    auto svc = [](gaddr thunk) { return 0xD4000001u | (u32((thunk - layout::kThunkBase) / 8) << 5); };
+    const u32 far = svc(hle::thunk_for_fn("lcs_far_clip", [](Cpu64& c) {
+        c.set_s(0, mem::read<float>(gaddr(c.x(8) + 0x2b8c)) *
+                       game_fixes::distance_factor(game_fixes::g_draw_distance, "draw distance (far clip)"));
+    }));
+    *at(kFar[0]) = far;
+    *at(kFar[1]) = far;
+    *at(kLod) = svc(hle::thunk_for_fn("lcs_lod_scale", [](Cpu64& c) {
+        c.set_s(1, mem::read<float>(gaddr(c.x(8))) *
+                       game_fixes::distance_factor(game_fixes::g_detail_distance, "detail distance"));
+    }));
+    LOGI("app: draw distance and detail distance in place (the settings draw_distance and detail_distance)");
+}
+
 // ---- Particles and the radio on the time step (core/timing_fixes.h) ------------------------------
 // The same code as the Android build's, for arm64 (file addresses):
 // - cMusicManager::UpdateTrackTimers (0x1000bf754): while bgRunningDisc (0x1003c78d1) is set, +1 to
@@ -712,6 +752,7 @@ bool boot(const Config& cfg) {
     use_dualsense_vibration(game);
     fix_rolling_resistance(game);
     fix_frame_timing(game);
+    use_draw_distance(game);
     g_detail = gaddr(game.to_guest(0x100397390ull));
     if (cfg.skip_tap_to_continue) {
         g_tap_flag = gaddr(game.to_guest(0x10061715aull));

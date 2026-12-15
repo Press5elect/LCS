@@ -6,6 +6,7 @@
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "core/gfx.h"
 #include "core/options.h"
+#include "core/game_fixes.h"
 #include "core/options_items.h"
 #include "ios/gles64.h"
 #include "gfx/smaa.h"
@@ -29,6 +30,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <set>
 #include <dlfcn.h>
@@ -206,12 +208,29 @@ int main(int argc, char** argv) {
     }
 #endif
     {
-        std::map<std::string, std::string> settings;  // the panel's rows from the host's flags
+        // The panel's rows: the data folder's settings.txt, as the console title reads it, then the host's flags
+        std::map<std::string, std::string> settings;
+        {
+            std::ifstream in(data + "/settings.txt");
+            std::string line;
+            while (std::getline(in, line)) {
+                line = line.substr(0, line.find('#'));
+                const auto eq = line.find('=');
+                if (eq == std::string::npos) continue;
+                auto trim = [](std::string v) {
+                    v.erase(0, v.find_first_not_of(" \t\r"));
+                    v.erase(v.find_last_not_of(" \t\r") + 1);
+                    return v;
+                };
+                settings[trim(line.substr(0, eq))] = trim(line.substr(eq + 1));
+            }
+        }
         settings["smaa"] = smaa ? "1" : "0";
         settings["msaa"] = std::to_string(msaa);
         options::Live live;
         live.smaa = [](bool on) { gfx::smaa::set_enabled(on); };
         live.anisotropy = [](int a) { ios::gl::set_anisotropy(a); };
+        live.draw_distance = [](float d) { game_fixes::g_draw_distance.store(d); };
         live.default_fps = -1;
         options::init(data + "/settings.txt", options::standard_items(settings, live));
     }
@@ -283,6 +302,10 @@ int main(int argc, char** argv) {
                 else if (b == "TOUCH") touch = true;
                 else if (b == "LUP") p.ly = 1;
                 else if (b == "R2") p.r2 = 1;
+                else if (b == "RLEFT") p.rx = -1;  // the camera
+                else if (b == "RRIGHT") p.rx = 1;
+                else if (b == "RUP") p.ry = 1;
+                else if (b == "RDOWN") p.ry = -1;
             }
             options::Buttons ob;  // the pad through the options panel, as on the console
             ob.options = p.menu;

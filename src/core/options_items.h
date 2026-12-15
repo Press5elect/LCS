@@ -18,7 +18,7 @@ namespace lcs::options {
 
 struct Live {
     std::function<void(bool)> smaa;
-    std::function<void(float)> draw_distance;  // empty: the row is left out (the iOS game has no setting)
+    std::function<void(float)> draw_distance;  // empty: the row is left out
     std::function<void(int)> anisotropy;
     std::function<void(int)> fps;
     int default_fps = 60;  // the iOS title: -1, the rate the game asks for
@@ -58,6 +58,13 @@ inline std::vector<Item> standard_items(const std::map<std::string, std::string>
         add({"draw_distance", "Draw distance", "How far the game draws (Game: its own, from the detail level).",
              {{"0", "Game"}, {"1", "100%"}, {"1.25", "125%"}, {"1.5", "150%"}, {"2", "200%"}}, get("draw_distance", "0"), true,
              [f = live.draw_distance](const std::string& v) { f(std::strtof(v.c_str(), nullptr)); }});
+    if (live.draw_distance) items.back().apply(items.back().value);  // from the start too
+    add({"detail_distance", "Detail distance",
+         "How far detailed buildings and objects are drawn before the simple far ones replace them (Game: the "
+         "detail level's own).",
+         {{"0", "Game"}, {"1.5", "150%"}, {"2", "200%"}, {"3", "300%"}}, get("detail_distance", "0"), true,
+         [](const std::string& v) { game_fixes::g_detail_distance.store(std::strtof(v.c_str(), nullptr)); }});
+    items.back().apply(items.back().value);
     add({"anisotropy", "Texture filtering", "Anisotropic filtering, for textures loaded from now on.",
          {{"1", "Off"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}, {"16", "16x"}}, get("anisotropy", "16"), true,
          [f = live.anisotropy](const std::string& v) { if (f) f(std::atoi(v.c_str())); }});

@@ -36,6 +36,7 @@
 #include "core/gfx.h"
 #include "gfx/rte_zink.h"
 #include "core/options.h"
+#include "core/game_fixes.h"
 #include "core/options_items.h"
 #include "pad_map.h"
 #include "ios/recomp/runtime.h"
@@ -332,6 +333,7 @@ int lcs_ios_main(const std::string& game_dir, const std::string& note) {
         options::Live live;
         live.smaa = [](bool on) { gfx::smaa::set_enabled(on); };
         live.anisotropy = [](int a) { ios::gl::set_anisotropy(a); };
+        live.draw_distance = [](float d) { game_fixes::g_draw_distance.store(d); };
         live.fps = [](int n) { s_fps.store(n); };
         live.default_fps = -1;
         live.both_games = lcs_both_games;

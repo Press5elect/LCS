@@ -27,7 +27,7 @@ constexpr int kMoreLink = -100;
 const char* const kControlRows[] = {"vibration", "swap_sticks"};
 bool is_map_row(const std::string& key) { return key.rfind("map_", 0) == 0; }
 // The rows on the Enhancements page; the others go on Game Settings
-const char* const kGraphics[] = {"smaa", "msaa", "render_scale", "draw_distance", "anisotropy",
+const char* const kGraphics[] = {"smaa", "msaa", "render_scale", "draw_distance", "detail_distance", "anisotropy",
                                  "texture_upscale", "texture_filter", "texture_memory", "fps", "renderer", "game"};
 
 std::uint8_t* screen(std::uint8_t* table, std::uint32_t sc) { return table + sc * kScreen; }
