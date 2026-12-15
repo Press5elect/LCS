@@ -10,6 +10,7 @@
 #include "core/memory.h"
 #include "core/menu_rows.h"
 #include "core/options.h"
+#include "core/timing_fixes.h"
 #include "hle/apk.h"
 #include "hle/fs.h"
 #include "hle/gles.h"
@@ -496,6 +497,238 @@ void fix_rolling_resistance() {
          bikes ? " and bikes" : ", not bikes (ProcessBikeWheel not as expected)");
 }
 
+
+// ---- Particles and the radio on the time step (core/timing_fixes.h) ------------------------------
+// CParticle::Update is called once, from CGame::Process; that call goes to a thunk
+// that scales the particles' rates first. The continuous emitters' AddParticle calls (the sites
+// below: every call in the functions gta-stories-recompiled throttles in the PS2 game, the same
+// functions here by name and by number of calls, less those whose caller keeps the particle or
+// branches away at once) go to a thunk that lets them through at the PS2's rate. The radio's
+// UpdateTrackTimers is replaced by the same loop with the time step's PS2 frames.
+struct EmitterSite { const char* fn; u32 at; bool rgba; };
+const EmitterSite kEmitterSites[] = {
+    {"_ZN12CFireManager24ExtinguishPointWithWaterE7CVectorf", 0x1a4, false},
+    {"_ZN12CFireManager24ExtinguishPointWithWaterE7CVectorf", 0x1ec, false},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x368, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x3f4, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x480, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x504, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x558, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x700, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x730, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x7d8, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x808, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x8a8, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x8d8, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x978, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x9a8, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0xaa8, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0xb38, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0xbc8, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0xdfc, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0xe38, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0xed0, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0xf0c, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0xf9c, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0xfd8, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x1054, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x1090, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x11cc, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x1268, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x1300, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x1384, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x141c, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x14cc, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x15b8, false},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x1650, false},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x16f8, false},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x17c4, false},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x18cc, false},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x1964, false},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x1aa8, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x1b30, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x1bb8, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x1c38, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x1d44, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x1df0, false},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x1e64, true},
+    {"_ZN15CParticleObject11UpdateCloseEv", 0x1f40, true},
+    {"_ZN4CPed9PreRenderEv", 0x330, false},
+    {"_ZN4CPed9PreRenderEv", 0x828, false},
+    {"_ZN12CWaterCannon8PushPedsEv", 0x2f4, false},
+    {"_ZN12CWaterCannon8PushPedsEv", 0x374, false},
+    {"_ZN8CWeather18AddStreamAfterRainEv", 0x16c, true},
+    {"_ZN8CWeather26AddSplashesDuringHurricaneEv", 0x1b8, true},
+    {"_ZN8CWeather7AddRainEv", 0x1f0, true},
+    {"_ZN8CWeather7AddRainEv", 0x2a4, true},
+    {"_ZN8CWeather7AddRainEv", 0x334, true},
+    {"_ZN8CWeather10AddBeastieEv", 0x144, false},
+    {"_ZN11CAutomobile15ProcessBuoyancyEv", 0x78c, true},
+    {"_ZN11CAutomobile15ProcessBuoyancyEv", 0x804, true},
+    {"_ZN11CAutomobile15ProcessBuoyancyEv", 0xcfc, true},
+    {"_ZN11CAutomobile26AddDamagedVehicleParticlesEv", 0x2dc, false},
+    {"_ZN11CAutomobile26AddDamagedVehicleParticlesEv", 0x528, false},
+    {"_ZN11CAutomobile26AddDamagedVehicleParticlesEv", 0x5c0, false},
+    {"_ZN11CAutomobile26AddDamagedVehicleParticlesEv", 0x6bc, false},
+    {"_ZN11CAutomobile26AddDamagedVehicleParticlesEv", 0x8b0, false},
+    {"_ZN11CAutomobile26AddDamagedVehicleParticlesEv", 0x938, false},
+    {"_ZN11CAutomobile26AddDamagedVehicleParticlesEv", 0x98c, false},
+    {"_ZN11CAutomobile26AddDamagedVehicleParticlesEv", 0x9dc, false},
+    {"_ZN11CAutomobile20AddWheelDirtAndWaterER9CColPointj", 0x1a4, true},
+    {"_ZN11CAutomobile20AddWheelDirtAndWaterER9CColPointj", 0x270, true},
+    {"_ZN11CAutomobile20AddWheelDirtAndWaterER9CColPointj", 0x338, true},
+    {"_ZN11CAutomobile20AddWheelDirtAndWaterER9CColPointj", 0x464, true},
+    {"_ZN11CAutomobile20AddWheelDirtAndWaterER9CColPointj", 0x58c, true},
+    {"_ZN11CAutomobile14ProcessControlEv", 0xaac, false},
+    {"_ZN11CAutomobile14ProcessControlEv", 0xb38, false},
+    {"_ZN11CAutomobile14ProcessControlEv", 0xbc8, false},
+    {"_ZN11CAutomobile14ProcessControlEv", 0xc54, false},
+    {"_ZN11CAutomobile14ProcessControlEv", 0xcfc, false},
+    {"_ZN11CAutomobile14ProcessControlEv", 0xddc, false},
+    {"_ZN11CAutomobile14ProcessControlEv", 0xe84, false},
+    {"_ZN11CAutomobile14ProcessControlEv", 0xf28, false},
+    {"_ZN11CAutomobile14ProcessControlEv", 0x15dc, false},
+    {"_ZN11CAutomobile14ProcessControlEv", 0x1684, false},
+    {"_ZN11CAutomobile14ProcessControlEv", 0x16c0, false},
+    {"_ZN11CAutomobile14ProcessControlEv", 0x3e10, true},
+    {"_ZN11CAutomobile9PreRenderEv", 0x2bc, false},
+    {"_ZN11CAutomobile9PreRenderEv", 0x3ac, false},
+    {"_ZN11CAutomobile9PreRenderEv", 0x788, false},
+    {"_ZN11CAutomobile9PreRenderEv", 0x2754, true},
+    {"_ZN11CAutomobile9PreRenderEv", 0x288c, true},
+    {"_ZN11CAutomobile9PreRenderEv", 0x3418, false},
+    {"_ZN11CAutomobile9PreRenderEv", 0x3484, false},
+    {"_ZN11CAutomobile9PreRenderEv", 0x34c4, false},
+    {"_ZN11CAutomobile9PreRenderEv", 0x4ab0, false},
+    {"_ZN11CAutomobile9PreRenderEv", 0x5104, false},
+    {"_ZN11CAutomobile9PreRenderEv", 0x5a3c, false},
+    {"_ZN11CAutomobile9PreRenderEv", 0x5ab4, false},
+    {"_ZN11CAutomobile9PreRenderEv", 0x5de8, true},
+    {"_ZN11CAutomobile9PreRenderEv", 0x5f08, true},
+    {"_ZN11CAutomobile9PreRenderEv", 0x5f98, false},
+    {"_ZN11CAutomobile9PreRenderEv", 0x6274, true},
+    {"_ZN11CAutomobile9PreRenderEv", 0x632c, true},
+    {"_ZN11CAutomobile9PreRenderEv", 0x676c, false},
+    {"_ZN11CAutomobile9PreRenderEv", 0x67d4, false},
+    {"_ZN11CAutomobile9PreRenderEv", 0x6ecc, true},
+    {"_ZN11CAutomobile9PreRenderEv", 0x6f8c, true},
+    {"_ZN11CAutomobile9PreRenderEv", 0x76cc, false},
+    {"_ZN11CAutomobile9PreRenderEv", 0x77c0, false},
+    {"_ZN5CBike20AddWheelDirtAndWaterER9CColPointj", 0x324, true},
+    {"_ZN5CBike20AddWheelDirtAndWaterER9CColPointj", 0x40c, true},
+    {"_ZN5CBike20AddWheelDirtAndWaterER9CColPointj", 0x510, true},
+    {"_ZN5CBike26AddDamagedVehicleParticlesEv", 0x220, false},
+    {"_ZN5CBike26AddDamagedVehicleParticlesEv", 0x2d8, false},
+    {"_ZN5CBike26AddDamagedVehicleParticlesEv", 0x3fc, false},
+    {"_ZN5CBike26AddDamagedVehicleParticlesEv", 0x4b8, false},
+    {"_ZN5CBike26AddDamagedVehicleParticlesEv", 0x560, false},
+    {"_ZN5CBike14ProcessControlEv", 0x1f2c, false},
+    {"_ZN5CBike14ProcessControlEv", 0x1f68, false},
+    {"_ZN5CBike14ProcessControlEv", 0x1ff0, false},
+    {"_ZN5CBike9PreRenderEv", 0x158, false},
+    {"_ZN5CBike9PreRenderEv", 0x1d08, false},
+    {"_ZN5CBike9PreRenderEv", 0x1d60, false},
+    {"_ZN5CBike9PreRenderEv", 0x1dbc, false},
+    {"_ZN5CBike9PreRenderEv", 0x1e00, false},
+    {"_ZN5CBike9PreRenderEv", 0x22c8, false},
+    {"_ZN5CBike9PreRenderEv", 0x2300, false},
+    {"_ZN5CBike9PreRenderEv", 0x2de0, false},
+    {"_ZN5CBike9PreRenderEv", 0x2e40, false},
+    {"_ZN5CBoat14ProcessControlEv", 0xa34, false},
+    {"_ZN5CBoat14ProcessControlEv", 0x14b4, false},
+    {"_ZN5CBoat14ProcessControlEv", 0x1564, false},
+    {"_ZN5CBoat14ProcessControlEv", 0x1dc0, true},
+    {"_ZN5CBoat14ProcessControlEv", 0x20a0, true},
+    {"_ZN5CBoat14ProcessControlEv", 0x2104, true},
+    {"_ZN5CBoat14ProcessControlEv", 0x2170, false},
+    {"_ZN5CBoat14ProcessControlEv", 0x22a0, true},
+    {"_ZN5CBoat14ProcessControlEv", 0x2330, true},
+    {"_ZN8CVehicle18BladeColSectorListER8CPtrListR9CColModelR7CMatrixsf", 0x434, false},
+    {"_ZN8CVehicle18BladeColSectorListER8CPtrListR9CColModelR7CMatrixsf", 0x488, false},
+    {"_ZN8CVehicle18BladeColSectorListER8CPtrListR9CColModelR7CMatrixsf", 0x8bc, false},
+    {"_ZN8CVehicle18BladeColSectorListER8CPtrListR9CColModelR7CMatrixsf", 0x8f8, false},
+    {"_ZN8CVehicle18BladeColSectorListER8CPtrListR9CColModelR7CMatrixsf", 0x960, false},
+    {"_ZN8CVehicle16HeliDustGenerateEP7CEntityffi", 0x37c, true},
+    {"_ZN8CVehicle16HeliDustGenerateEP7CEntityffi", 0x3c0, true},
+    {"_ZN8CVehicle16HeliDustGenerateEP7CEntityffi", 0x4b4, true},
+};
+std::map<gaddr, gaddr> g_emitter_target;  // return address -> the AddParticle overload it called
+gaddr g_particle_update = 0, g_radio_disc = 0, g_emitter_add_rgba = 0;
+timing_fixes::ParticleLayout g_particle_layout;
+
+void fix_frame_timing() {
+    if (!g_time_step) g_time_step = g_game->find("_ZN6CTimer12ms_fTimeStepE");
+    if (!g_time_step) {
+        LOGW("app: frame timing fixes: the time step not found; particles and radio stay per frame");
+        return;
+    }
+    // The radio: the same loop as the game's (40 stations, a count every 12 bytes from +0x20, while
+    // bgRunningDisc is set), adding the PS2 frames the time step holds
+    g_radio_disc = g_game->find("bgRunningDisc");
+    const gaddr timers = g_game->find("_ZN13cMusicManager17UpdateTrackTimersEv");
+    if (timers && g_radio_disc && mem::read<u32>(timers + 0x1c) == 0xe3a03028u /* mov r3, #40 */ &&
+        g_game->hook("_ZN13cMusicManager17UpdateTrackTimersEv", [](Cpu& c) {
+            if (!mem::read<u8>(g_radio_disc)) return;
+            const u32 add = timing_fixes::radio_frames(mem::read<float>(g_time_step));
+            for (u32 i = 0; i < 40; ++i) {
+                const gaddr count = c.r(0) + 0x20 + i * 12;
+                mem::write<u32>(count, mem::read<u32>(count) + add);
+            }
+        }))
+        LOGI("app: radio timing fix in place (the setting radio_fix turns it on)");
+    else
+        LOGW("app: radio timing fix: UpdateTrackTimers is not what this version has; the game's own stays");
+
+    // The particles
+    g_particle_update = g_game->find("_ZN9CParticle6UpdateEv");
+    g_particle_layout.systems_var = g_game->find("mod_ParticleSystemManager");
+    const gaddr process = g_game->find("_ZN5CGame7ProcessEf");
+    const gaddr update_call = process + 0x138;  // bl CParticle::Update
+    const gaddr add_rgba = g_game->find("_ZN9CParticle11AddParticleE13tParticleTypeRK7CVectorS3_P7CEntityfRK7RslRGBAiiii");
+    const gaddr add = g_game->find("_ZN9CParticle11AddParticleE13tParticleTypeRK7CVectorS3_P7CEntityfiiii");
+    // Update's walk: 82 systems of 0x94 bytes (cmp 0x2f68), the list at +0x90, next at +0x48
+    if (!g_particle_update || !g_particle_layout.systems_var || !add || !add_rgba ||
+        !process || !bl_to(update_call, g_particle_update) ||
+        mem::read<u32>(g_particle_update + 0x880) != 0xe3023f68u) {
+        LOGW("app: particle timing fix: CParticle::Update is not what this version has; particles stay per frame");
+        return;
+    }
+    write_bl(update_call, hle::thunk_for_fn("lcs_particle_update", [](Cpu& c) {
+        timing_fixes::before_particle_update(g_particle_layout, mem::read<float>(g_time_step));
+        c.call(g_particle_update, {});
+    }));
+    const gaddr emit = hle::thunk_for_fn("lcs_particle_emitter", [](Cpu& c) {
+        const u32 ret = c.r(14);
+        const auto it = g_emitter_target.find(ret);
+        if (it == g_emitter_target.end()) {  // not one of ours: cannot happen, but add the particle
+            LOGE("app: particle emitter thunk from an unknown call 0x%x", ret);
+            return;
+        }
+        if (!timing_fixes::emitter_passes(ret, c.arg(3), mem::read<float>(g_time_step))) {
+            c.ret(0);  // as AddParticle with the pool full; these callers don't use it
+            return;
+        }
+        std::vector<u32> args;
+        const int n = it->second == g_emitter_add_rgba ? 10 : 9;
+        for (int i = 0; i < n; ++i) args.push_back(c.arg(i));
+        c.ret(u32(c.call(it->second, args)));
+    });
+    g_emitter_add_rgba = add_rgba;
+    int placed = 0, skipped = 0;
+    for (const EmitterSite& s : kEmitterSites) {
+        const gaddr fn = g_game->find(s.fn);
+        const gaddr target = s.rgba ? add_rgba : add;
+        if (!fn || !bl_to(fn + s.at, target)) {
+            ++skipped;
+            continue;
+        }
+        g_emitter_target[fn + s.at + 4] = target;
+        write_bl(fn + s.at, emit);
+        ++placed;
+    }
+    LOGI("app: particle timing fix in place: Update and %d emitter calls (%d not as expected; the setting particle_fix turns it on)",
+         placed, skipped);
+}
 // ---- Detail --------------------------------------------------------------------------------------
 // The Android game picks its detail from the phone it runs on. The activity passes the CPU's top
 // clock to setDeviceInfo, and SetDevicePerfIndex turns it into a device class (over 2.5 GHz
@@ -606,6 +839,7 @@ bool boot(const Config& cfg) {
     use_dualsense_glyphs();
     use_dualsense_vibration();
     fix_rolling_resistance();
+    fix_frame_timing();
     use_console_detail(cfg);
     if (cfg.skip_tap_to_continue) {
         g_tap_flag = g_game->find("renderedTapToContinue");

@@ -69,6 +69,7 @@ add_executable(eboot
   ${ROOT}/src/core/options.cpp
   ${ROOT}/src/core/menu_rows.cpp
   ${ROOT}/src/core/controls.cpp
+  ${ROOT}/src/core/timing_fixes.cpp
   ${ROOT}/src/core/status_screen.cpp
   ${ROOT}/src/core/elf.cpp
   ${ROOT}/src/hle/fs.cpp

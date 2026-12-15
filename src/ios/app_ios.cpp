@@ -6,6 +6,7 @@
 #include "core/memory.h"
 #include "core/controls.h"
 #include "core/game_fixes.h"
+#include "core/timing_fixes.h"
 #include "core/menu_rows.h"
 #include "core/options.h"
 #include "ios/cpu64.h"
@@ -314,6 +315,72 @@ void fix_rolling_resistance(const macho::Image& game) {
         c.set_s(9, c.s(9) / c.s(0) * game_fixes::rolling_resistance_scale(mem::read<float>(g_time_step)));
     }));
     LOGI("app: rolling resistance fix in place for cars and bikes (the setting rolling_fix turns it on)");
+}
+
+// ---- Particles and the radio on the time step (core/timing_fixes.h) ------------------------------
+// The same code as the Android build's, for arm64 (file addresses):
+// - cMusicManager::UpdateTrackTimers (0x1000bf754): while bgRunningDisc (0x1003c78d1) is set, +1 to
+//   the 40 stations' counts (+0x20, every 12 bytes; unrolled). Branched to a thunk that adds the
+//   time step's PS2 frames instead.
+// - CParticle::Update (0x10027cca4), called once a frame from 0x1001acf0c: that call goes to a thunk
+//   that scales the particles' rates first. The systems: a pointer at 0x10074b848 to 82 of 0xa0
+//   bytes, the list at +0x98, the period at +0x42; a particle's fields at the Android build's
+//   offsets, its next (8 bytes) at +0x48.
+// The continuous emitters' calls are not throttled in this build: its executable is stripped and
+// the calls are not mapped yet.
+gaddr g_radio_disc = 0, g_particle_update = 0;
+timing_fixes::ParticleLayout g_particle_layout;
+
+void fix_frame_timing(const macho::Image& game) {
+    auto at = [&](u64 file) { return static_cast<u32*>(mem::g2h(gaddr(game.to_guest(file)))); };
+    if (!g_time_step) g_time_step = gaddr(game.to_guest(0x1006af8ccull));
+    constexpr u64 kTimers = 0x1000bf754ull, kUpdateCall = 0x1001acf0cull, kUpdate = 0x10027cca4ull;
+    const u32* timers = at(kTimers);
+    if (timers[0] == 0x90001848u && timers[1] == 0x91234508u && timers[2] == 0x39400108u && timers[3] == 0x34000f28u) {
+        g_radio_disc = gaddr(game.to_guest(0x1003c78d1ull));
+        const gaddr thunk = hle::thunk_for_fn("lcs_radio_timers", [](Cpu64& c) {
+            if (!mem::read<u8>(g_radio_disc)) return;
+            const u32 add = timing_fixes::radio_frames(mem::read<float>(g_time_step));
+            for (u32 i = 0; i < 40; ++i) {
+                const gaddr count = gaddr(c.x(0)) + 0x20 + i * 12;
+                mem::write<u32>(count, mem::read<u32>(count) + add);
+            }
+        });
+        const s64 off = s64(thunk) - s64(gaddr(game.to_guest(kTimers)));
+        if (off >= -(s64(1) << 27) && off < (s64(1) << 27)) {
+            *at(kTimers) = 0x14000000u | (u32(off >> 2) & 0x03FFFFFFu);  // b thunk (svc; ret)
+            LOGI("app: radio timing fix in place (the setting radio_fix turns it on)");
+        } else {
+            LOGW("app: radio timing fix: the thunks are out of a branch's reach; the game's own stays");
+        }
+    } else {
+        LOGW("app: radio timing fix: UpdateTrackTimers is not what this version has; the game's own stays");
+    }
+
+    const u32* upd = at(kUpdate);
+    const u32* walk = at(0x10027ce60ull);
+    if (*at(kUpdateCall) != 0x94033f66u /* bl Update */ || upd[0] != 0xd10683ffu || walk[0] != 0xf0002668u ||
+        walk[1] != 0x91212108u || walk[2] != 0xf9400108u) {
+        LOGW("app: particle timing fix: CParticle::Update is not what this version has; particles stay per frame");
+        return;
+    }
+    g_particle_update = gaddr(game.to_guest(kUpdate));
+    g_particle_layout.systems_var = gaddr(game.to_guest(0x10074b848ull));
+    g_particle_layout.ptr64 = true;
+    g_particle_layout.stride = 0xa0;
+    g_particle_layout.list = 0x98;
+    g_particle_layout.next = 0x48;
+    const gaddr thunk = hle::thunk_for_fn("lcs_particle_update", [](Cpu64& c) {
+        timing_fixes::before_particle_update(g_particle_layout, mem::read<float>(g_time_step));
+        c.call(g_particle_update, {});
+    });
+    const s64 off = s64(thunk) - s64(gaddr(game.to_guest(kUpdateCall)));
+    if (off < -(s64(1) << 27) || off >= (s64(1) << 27)) {
+        LOGW("app: particle timing fix: the thunks are out of a branch's reach; particles stay per frame");
+        return;
+    }
+    *at(kUpdateCall) = 0x94000000u | (u32(off >> 2) & 0x03FFFFFFu);  // bl thunk
+    LOGI("app: particle timing fix in place for the particles' rates (the setting particle_fix turns it on)");
 }
 
 void use_render_scale(const macho::Image& game, float scale) {
@@ -644,6 +711,7 @@ bool boot(const Config& cfg) {
     if (cfg.settings_in_menu) patch_settings_menu(game);
     use_dualsense_vibration(game);
     fix_rolling_resistance(game);
+    fix_frame_timing(game);
     g_detail = gaddr(game.to_guest(0x100397390ull));
     if (cfg.skip_tap_to_continue) {
         g_tap_flag = gaddr(game.to_guest(0x10061715aull));

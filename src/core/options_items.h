@@ -5,6 +5,7 @@
 
 #include "core/controls.h"
 #include "core/game_fixes.h"
+#include "core/timing_fixes.h"
 #include "core/options.h"
 
 #include <cstdlib>
@@ -101,6 +102,12 @@ inline std::vector<Item> standard_items(const std::map<std::string, std::string>
     live_add({"rolling_fix", "60 fps car physics fix", "Coasting cars and bikes slow down as at 30 fps whatever the frame rate (the game's brake had no time step).",
               on_off, get("rolling_fix", "0"), true,
               [](const std::string& v) { game_fixes::g_rolling_resistance = v != "0"; }});
+    live_add({"particle_fix", "60 fps particle fix", "Smoke, sparks and splashes fade, grow and appear at the 30 fps rate whatever the frame rate (the game counted frames).",
+              on_off, get("particle_fix", "0"), true,
+              [](const std::string& v) { timing_fixes::g_particles = v != "0"; }});
+    live_add({"radio_fix", "60 fps radio fix", "Stations you are not listening to play on in real time, not twice as fast at 60 fps (the game counted frames).",
+              on_off, get("radio_fix", "0"), true,
+              [](const std::string& v) { timing_fixes::g_radio = v != "0"; }});
     add({"cheats", "Cheats in the pause menu", "A Cheats entry after Resume, leading to the game's own cheats page.",
          on_off, get("cheats", "1"), false, {}});
     add({"menu_settings", "Settings in the game's menu", "These settings also in the game's Options menu: Display > Enhancements, and Game Settings.",
