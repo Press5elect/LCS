@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <functional>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -56,6 +58,47 @@ void init_once() {
         glslang::InitializeProcess();
         done = true;
     }
+}
+
+// An array size: an integer constant expression of literals, + - * / % and parentheses
+// ("64 * 3"); the preprocessor has already replaced macros. 0 if it is anything else.
+int const_int(const std::vector<std::string>& t, std::size_t b, std::size_t e) {
+    std::size_t i = b;
+    bool ok = true;
+    std::function<long(void)> expr, term, factor;
+    factor = [&]() -> long {
+        if (i >= e) { ok = false; return 0; }
+        if (t[i] == "(") { ++i; long v = expr(); if (i < e && t[i] == ")") ++i; else ok = false; return v; }
+        if (t[i] == "-") { ++i; return -factor(); }
+        if (t[i] == "+") { ++i; return factor(); }
+        char* end = nullptr;
+        long v = std::strtol(t[i].c_str(), &end, 0);
+        if (!end || (*end && *end != 'u' && *end != 'U')) ok = false;
+        ++i;
+        return v;
+    };
+    term = [&]() -> long {
+        long v = factor();
+        while (ok && i < e && (t[i] == "*" || t[i] == "/" || t[i] == "%")) {
+            const std::string op = t[i++];
+            long r = factor();
+            if (op == "*") v *= r;
+            else if (r == 0) ok = false;
+            else v = op == "/" ? v / r : v % r;
+        }
+        return v;
+    };
+    expr = [&]() -> long {
+        long v = term();
+        while (ok && i < e && (t[i] == "+" || t[i] == "-")) {
+            const bool add = t[i++] == "+";
+            long r = term();
+            v = add ? v + r : v - r;
+        }
+        return v;
+    };
+    const long v = expr();
+    return ok && i == e && v > 0 && v < (1 << 20) ? int(v) : 0;
 }
 
 bool preprocess(EShLanguage stage, const std::string& src, std::string& out, std::string& log) {
@@ -197,13 +240,14 @@ bool parse_decl(const std::string& stmt, std::vector<Decl>& out, std::string& er
         e.name = t[i++];
         if (i < t.size() && t[i] == "[") {
             e.is_array = true;
-            e.array = std::atoi(t[i + 1].c_str());
+            std::size_t j = i + 1;
+            while (j < t.size() && t[j] != "]") ++j;
+            e.array = const_int(t, i + 1, j);
             if (e.array <= 0) {
-                err += "array size of " + e.name + " is not a number\n";
+                err += "array size of " + e.name + " is not a constant\n";
                 e.array = 1;
             }
-            while (i < t.size() && t[i] != "]") ++i;
-            ++i;
+            i = j + 1;
         }
         out.push_back(e);
         if (i < t.size() && t[i] == ",") ++i;
