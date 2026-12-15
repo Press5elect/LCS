@@ -410,6 +410,11 @@ bool parse_stage(EShLanguage st, const std::string& src, Stage& out, std::string
     // (GL's bottom here): lcs_PointCoord (defined in the fragment source) turns it over
     ren["gl_PointCoord"] = "lcs_PointCoord";
     ren["main"] = "lcs_main";
+    // pow(x, y) is undefined for x < 0 (GLSL ES 1.00 8.2). The game's character specular,
+    // max(pow(R.V, e), 0.0), relies on what phone GPUs give: nothing (their max drops the NaN).
+    // RADV's NaN survives max, and one NaN vertex turned a whole triangle black or white. lcs_pow
+    // (defined in kPow) clamps the base at 0 first: the same result wherever pow is defined.
+    ren["pow"] = "lcs_pow";
     std::string err;
     for (const std::string& s : statements(text)) {
         std::vector<Decl> d;
@@ -441,6 +446,13 @@ bool parse_stage(EShLanguage st, const std::string& src, Stage& out, std::string
     out.body = rename(out.body, ren);
     return true;
 }
+
+// See parse_stage: pow with its base clamped at 0
+const char* const kPow =
+    "float lcs_pow(float x, float y) { return pow(max(x, 0.0), y); }\n"
+    "vec2 lcs_pow(vec2 x, vec2 y) { return pow(max(x, vec2(0.0)), y); }\n"
+    "vec3 lcs_pow(vec3 x, vec3 y) { return pow(max(x, vec3(0.0)), y); }\n"
+    "vec4 lcs_pow(vec4 x, vec4 y) { return pow(max(x, vec4(0.0)), y); }\n";
 
 // The name a declared variable has in the 4.50 source
 std::string shader_name(const Stage& st, const std::string& name) {
@@ -656,7 +668,7 @@ bool link(const std::string& vs_source, const std::string& fs_source, const std:
     if (fs.frag_color) fs_out += "layout(location = 0) out vec4 lcs_FragColor;\n";
     if (fs.frag_data) fs_out += "layout(location = 0) out vec4 lcs_FragData[1];\n";
 
-    const std::string head = "#version 450\n";
+    const std::string head = std::string("#version 450\n") + kPow;
     auto ublock = [](const std::string& members) {
         return members.empty() ? std::string()
                                : "layout(std140, set = 0, binding = 0) uniform LcsUniforms {\n" + members + "};\n";

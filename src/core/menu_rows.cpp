@@ -17,6 +17,12 @@ constexpr const char* kPageKey = "LCSP00";
 constexpr const char* kPageName = "Enhancements";
 constexpr const char* kMapKey = "LCSP01";
 constexpr const char* kMapName = "Button Mapping";
+constexpr const char* kMoreKey = "LCSP02";
+constexpr const char* kMoreName = "More Settings";
+// The rows on More Settings (then any Game Settings has no room for)
+const char* const kMoreRows[] = {"rolling_fix", "particle_fix", "radio_fix"};
+// rows[] value for the row leading to More Settings on screen p (insert)
+constexpr int kMoreLink = -100;
 // The rows on Controls; the button rows (map_...) go on Button Mapping
 const char* const kControlRows[] = {"vibration", "swap_sticks"};
 bool is_map_row(const std::string& key) { return key.rfind("map_", 0) == 0; }
@@ -64,6 +70,10 @@ bool insert(std::uint8_t* table, std::uint32_t sc, const std::vector<int>& rows)
     if (n + k >= kEntries) return false;
     std::memmove(entry(table, sc, at + k), entry(table, sc, at), (n - at) * kEntry);
     for (std::uint32_t r = 0; r < k; ++r) {
+        if (rows[r] <= kMoreLink) {
+            set(entry(table, sc, at + r), 2, kMoreKey, std::uint32_t(kMoreLink - rows[r]));
+            continue;
+        }
         if (rows[r] < 0) {
             if (rows[r] == -2)
                 set(entry(table, sc, at + r), 2, kMapKey, kMapPage);  // 2: go to the target screen
@@ -85,7 +95,8 @@ bool table_is_known(const std::uint8_t* t) {
         return std::strncmp(reinterpret_cast<const char*>(t + sc * kScreen), k, 8) == 0;
     };
     return key(kDisplay, "FEB_DIS") && key(kPage, "FEC_DBG") && key(kGameSettings[0], "GAMSET") &&
-           key(kGameSettings[1], "GAMSET") && key(41, "FET_OPT") && key(kControls, "FEB_CON") && key(kMapPage, "FEB_CON");
+           key(kGameSettings[1], "GAMSET") && key(41, "FET_OPT") && key(kControls, "FEB_CON") && key(kMapPage, "FEB_CON") &&
+           key(kMorePage[0], "FEB_CON") && key(kMorePage[1], "FEB_CON");
 }
 
 int remove_cloud_slots(std::uint8_t* table) {
@@ -160,13 +171,14 @@ int add_pages(std::uint8_t* table) {
         LOGW("menu: the menu table is not the one this title knows; the settings stay in the panel only");
         return 0;
     }
-    std::vector<int> graphics, other, controls, mapping;
+    std::vector<int> graphics, other, controls, mapping, more;
     for (int r = 0; r < options::count() && r < 100; ++r) {
-        bool g = false, c = false;
+        bool g = false, c = false, m = false;
         for (const char* k : kGraphics) g = g || options::key(r) == k;
         for (const char* k : kControlRows) c = c || options::key(r) == k;
+        for (const char* k : kMoreRows) m = m || options::key(r) == k;
         if (is_map_row(options::key(r))) mapping.push_back(r);
-        else (g ? graphics : c ? controls : other).push_back(r);
+        else (g ? graphics : c ? controls : m ? more : other).push_back(r);
     }
     // Enhancements: Display's header, with Display as its parent and the row that leads to it
     // as the parent's row; its own rows, then Back (Display's last entry)
@@ -206,24 +218,55 @@ int add_pages(std::uint8_t* table) {
     std::memcpy(entry(table, kPage, std::uint32_t(graphics.size())), back_entry, kEntry);
     insert(table, kDisplay, {-1});
     int added = int(graphics.size());
-    for (std::uint32_t sc : kGameSettings) {
-        // As many as the screen holds (Back is not drawn); any after them stay in the panel only
-        const std::uint32_t used = count(table, sc) - 1;
-        std::vector<int> rows = other;
-        if (used >= 10) rows.clear();
-        else if (used + rows.size() > 10) rows.resize(10 - used);
-        if (rows.size() < other.size())
-            LOGW("menu: Game Settings (screen %u) holds %zu of the %zu rows; the others stay in the panel only", sc,
-                 rows.size(), other.size());
-        if (rows.empty() || !insert(table, sc, rows)) {
+    for (std::uint32_t i = 0; i < 2; ++i) {
+        // Game Settings: a row leading to More Settings, then as many of its rows as the screen
+        // holds (ten; Back is not drawn). More Settings: the 60 fps fixes, then the rows Game
+        // Settings has no room for, then Back. One More Settings page for each Game Settings
+        // screen, so that Back returns to the menu it came from.
+        const std::uint32_t sc = kGameSettings[i], mp = kMorePage[i];
+        const std::uint32_t n = count(table, sc), at = insert_at(table, sc);
+        if (n == 0 || n - 1 + 1 > 10 || !has_key(entry(table, sc, n - 1), "FEDS_TB")) {
             LOGW("menu: Game Settings (screen %u) has no room; its rows stay in the panel only", sc);
             continue;
         }
-        added += int(rows.size());
+        const std::uint32_t room = 10 - n;  // (n - 1 drawn rows and the More Settings row)
+        std::vector<int> rows = {kMoreLink - int(mp)}, page_rows = more;
+        for (std::size_t r = 0; r < other.size(); ++r) (r < room ? rows : page_rows).push_back(other[r]);
+        if (page_rows.size() > 10) {
+            LOGW("menu: More Settings (screen %u) holds 10 of its %zu rows; the others stay in the panel only", mp,
+                 page_rows.size());
+            page_rows.resize(10);
+        }
+        std::uint8_t back_entry[kEntry];
+        std::memcpy(back_entry, entry(table, sc, n - 1), kEntry);
+        std::uint8_t* page = screen(table, mp);
+        std::memcpy(page, screen(table, sc), kHeader);
+        std::memset(page, 0, 8);
+        std::strncpy(reinterpret_cast<char*>(page), kMoreKey, 8);
+        const std::int32_t parent = std::int32_t(sc), parent_row = std::int32_t(at);
+        std::memcpy(page + 12, &parent, 4);
+        std::memcpy(page + 16, &parent, 4);
+        std::memcpy(page + 20, &parent_row, 4);
+        std::memcpy(page + 24, &parent_row, 4);
+        std::memset(page + kHeader, 0, kScreen - kHeader);
+        for (std::uint32_t r = 0; r < page_rows.size(); ++r) {
+            char key[8] = {};
+            std::snprintf(key, sizeof key, "LCSS%02d", page_rows[r]);
+            set(entry(table, mp, r), kSettingsAction + std::uint32_t(page_rows[r]), key, mp);
+        }
+        std::memcpy(entry(table, mp, std::uint32_t(page_rows.size())), back_entry, kEntry);
+        if (!insert(table, sc, rows)) {
+            LOGW("menu: Game Settings (screen %u) has no room; its rows stay in the panel only", sc);
+            continue;
+        }
+        added += int(rows.size() - 1 + page_rows.size());
+        if (i == 0)
+            LOGI("menu: Options > Game Settings: %zu rows and %s (%zu rows)", rows.size() - 1, kMoreName,
+                 page_rows.size());
     }
     added += add_controls(table, controls, mapping);
-    LOGI("menu: the settings in the game's menu: Options > Display > %s (%zu rows), Options > Game Settings (%zu rows)",
-         kPageName, graphics.size(), other.size());
+    LOGI("menu: the settings in the game's menu: Options > Display > %s (%zu rows), Options > Game Settings (%zu rows, %zu of them on %s)",
+         kPageName, graphics.size(), other.size() + more.size(), more.size(), kMoreName);
     return added;
 }
 
@@ -235,6 +278,10 @@ bool text_of_key(const char* key, std::string& text) {
     }
     if (std::strncmp(key, kMapKey, 8) == 0) {
         text = kMapName;
+        return true;
+    }
+    if (std::strncmp(key, kMoreKey, 8) == 0) {
+        text = kMoreName;
         return true;
     }
     if (key[3] != 'S' || key[4] < '0' || key[4] > '9' || key[5] < '0' || key[5] > '9' || key[6]) return false;
