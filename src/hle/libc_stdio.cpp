@@ -75,6 +75,10 @@ std::string format(const char* fmt, ArgCursor& args) {
         int width = -1, prec = -1;
         if (*p == '*') {
             width = s32(args.u32v());
+            if (width < 0) {  // a negative width from the arguments: left-justified
+                if (flags.find('-') == std::string::npos) flags += '-';
+                width = width == INT32_MIN ? -1 : -width;
+            }
             ++p;
         } else {
             while (*p >= '0' && *p <= '9') width = (width < 0 ? 0 : width * 10) + (*p++ - '0');
@@ -90,10 +94,11 @@ std::string format(const char* fmt, ArgCursor& args) {
             }
         }
         int longs = 0;  // 'l' is 32-bit on ARM; 'll', 'q', 'j' are 64-bit
-        bool half = false, ldouble = false;
+        int half = 0;   // 'h': short, 'hh': char
+        bool ldouble = false;
         for (;; ++p) {
             if (*p == 'l') ++longs;
-            else if (*p == 'h') half = true;
+            else if (*p == 'h') ++half;
             else if (*p == 'q' || *p == 'j') longs = 2;
             else if (*p == 'L') ldouble = true;  // long double is a double on ARM
             else if (*p == 'z' || *p == 't') {}
@@ -103,12 +108,13 @@ std::string format(const char* fmt, ArgCursor& args) {
         std::string base = "%" + flags;
         if (width >= 0) base += std::to_string(width);
         if (prec >= 0) base += "." + std::to_string(prec);
-        (void)half;
         (void)ldouble;
         switch (conv) {
         case 'd':
         case 'i': {
             long long v = longs >= 2 ? (long long)s64(args.u64v()) : (long long)s32(args.u32v());
+            if (longs < 2 && half >= 2) v = s8(v);
+            else if (longs < 2 && half == 1) v = s16(v);
             std::snprintf(spec, sizeof spec, "%sll%c", base.c_str(), conv);
             std::snprintf(buf, sizeof buf, spec, v);
             out += buf;
@@ -119,6 +125,8 @@ std::string format(const char* fmt, ArgCursor& args) {
         case 'X':
         case 'o': {
             unsigned long long v = longs >= 2 ? args.u64v() : args.u32v();
+            if (longs < 2 && half >= 2) v = u8(v);
+            else if (longs < 2 && half == 1) v = u16(v);
             std::snprintf(spec, sizeof spec, "%sll%c", base.c_str(), conv);
             std::snprintf(buf, sizeof buf, spec, v);
             out += buf;
@@ -328,6 +336,7 @@ struct ScanPiece {
     std::string fmt;
     void* ptr = nullptr;  // nullptr: the piece assigns nothing (literal, %*x, %%)
     bool counts = false;  // counts toward sscanf's result
+    bool count_n = false;  // a %n (an int): the host counts from its batch's start, not the input's
 };
 
 int guest_sscanf(const char* in, const char* fmt, ArgCursor& a) {
@@ -368,13 +377,15 @@ int guest_sscanf(const char* in, const char* fmt, ArgCursor& a) {
             if (std::strchr("eEfgGaA", conv)) len = longs ? "l" : "";  // %lf is a double on both
             else if (std::strchr("cs", conv)) len = longs ? "l" : "";
             else if (longs >= 2) len = "ll";                           // 'l' alone is 32-bit on ARM
+            if (conv == 'p') len = "";  // a guest pointer is 32-bit: read as %x (which takes "0x")
             cur.fmt += len;
-            cur.fmt += conv;
+            cur.fmt += conv == 'p' ? 'x' : conv;
             ++p;
         }
         if (!suppress) {
             cur.ptr = mem::g2h(a.u32v());
             cur.counts = conv != 'n';
+            cur.count_n = conv == 'n' && len.empty();
         }
         pieces.push_back(std::move(cur));
         cur = ScanPiece{};
@@ -403,6 +414,14 @@ int guest_sscanf(const char* in, const char* fmt, ArgCursor& a) {
         if (r == EOF) return total ? total : EOF;
         total += r;
         if (consumed < 0 || size_t(r) < expect) break;  // a matching failure inside this batch
+        if (off)  // each %n of the batch was counted from the batch's start
+            for (size_t k = i; k < j; ++k)
+                if (pieces[k].count_n && pieces[k].ptr) {
+                    s32 v;
+                    std::memcpy(&v, pieces[k].ptr, 4);
+                    v += s32(off);
+                    std::memcpy(pieces[k].ptr, &v, 4);
+                }
         off += size_t(consumed);
         if (off > inlen) break;
         i = j;

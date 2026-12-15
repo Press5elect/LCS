@@ -151,14 +151,11 @@ Pass update(const Buttons& b) {
     if (pressed(b.left, was.left)) change(-1);
     if (pressed(b.right, was.right)) change(+1);
     if (pressed(b.cross, was.cross)) {  // Cross steps forward and wraps to the first choice
-        Item& it = g.items[size_t(g.selected)];
-        int& i = g.index[size_t(g.selected)];
-        if (i + 1 >= int(it.choices.size())) {
-            i = -1;
-            change(+1);
-        } else {
-            change(+1);
-        }
+        const int n = int(g.items[size_t(g.selected)].choices.size());
+        const int i = g.index[size_t(g.selected)];
+        if (i < 0) change(0);                 // a value none of the choices has: the first choice
+        else if (i + 1 >= n) { if (n > 1) change(1 - n); }  // the last choice: back to the first
+        else change(+1);
     }
     return Pass::None;
 }

@@ -27,21 +27,49 @@ constexpr u32 kTag = 0x80000000u;
 
 template <class T> class Registry {
 public:
-    T& get(gaddr word) {
+    // The word's object; a word not claimed yet is claimed, and init(object, the word's old value)
+    // runs on the new object before it is published.
+    template <class Init> T& get(gaddr word, Init init) {
         u32 v = __atomic_load_n(mem::ptr<u32>(word), __ATOMIC_ACQUIRE);
         if (v & kTag) return at(v & ~kTag);
         u32 idx = make();
+        init(at(idx), v);
+        owner(idx).store(word, std::memory_order_release);
         u32 expected = v;
         if (__atomic_compare_exchange_n(mem::ptr<u32>(word), &expected, kTag | idx, false, __ATOMIC_ACQ_REL,
                                         __ATOMIC_ACQUIRE))
             return at(idx);
         return at(expected & ~kTag);  // another thread claimed it; ours stays unused
     }
-    void reset(gaddr word) { __atomic_store_n(mem::ptr<u32>(word), 0u, __ATOMIC_RELEASE); }
+    T& get(gaddr word) { return get(word, [](T&, u32) {}); }
+    // pthread_*_init: the object this word made before (an earlier life at the same address) is
+    // used again, so init after init does not use up objects; otherwise a new one. A word holding
+    // something else (memory never initialised, a copied object) is not trusted.
+    template <class Init> T& reinit(gaddr word, Init init) {
+        const u32 v = __atomic_load_n(mem::ptr<u32>(word), __ATOMIC_ACQUIRE);
+        if (v & kTag) {
+            const u32 i = v & ~kTag;
+            if (i < next_.load() && i / kChunk < kChunks && chunks_[i / kChunk].load(std::memory_order_acquire) &&
+                owner(i).load(std::memory_order_acquire) == word) {
+                init(at(i), 0u);
+                return at(i);
+            }
+        }
+        const u32 idx = make();
+        init(at(idx), 0u);
+        owner(idx).store(word, std::memory_order_release);
+        __atomic_store_n(mem::ptr<u32>(word), kTag | idx, __ATOMIC_RELEASE);
+        return at(idx);
+    }
 
 private:
     // Objects live in fixed chunks that never move, so a lookup needs no lock.
     static constexpr u32 kChunk = 1024, kChunks = 1024;
+    struct Slot {
+        T obj;
+        std::atomic<gaddr> word{0};  // the guest word that made it
+    };
+    std::atomic<gaddr>& owner(u32 i) { return chunks_[i / kChunk].load(std::memory_order_acquire)[i % kChunk].word; }
     u32 make() {
         u32 i = next_.fetch_add(1);
         u32 ci = i / kChunk;
@@ -51,20 +79,84 @@ private:
         }
         if (!chunks_[ci].load(std::memory_order_acquire)) {
             std::lock_guard lk(lock_);
-            if (!chunks_[ci].load(std::memory_order_relaxed)) chunks_[ci].store(new T[kChunk], std::memory_order_release);
+            if (!chunks_[ci].load(std::memory_order_relaxed)) chunks_[ci].store(new Slot[kChunk], std::memory_order_release);
         }
         return i;
     }
-    T& at(u32 i) { return chunks_[i / kChunk].load(std::memory_order_acquire)[i % kChunk]; }
+    T& at(u32 i) { return chunks_[i / kChunk].load(std::memory_order_acquire)[i % kChunk].obj; }
     std::mutex lock_;
-    std::atomic<T*> chunks_[kChunks] = {};
+    std::atomic<Slot*> chunks_[kChunks] = {};
     std::atomic<u32> next_{0};
 };
 
-// Every guest mutex is recursive on the host: a relock that would deadlock bionic's normal mutex
-// is let through instead. Correct programs behave the same.
-Registry<std::recursive_mutex> g_mutexes;
+// A guest mutex, of bionic's types: normal (0), recursive (1), errorcheck (2). A normal mutex has
+// no owner check, as bionic's: another thread may unlock it (the game may use one as an event). A
+// relock of a normal mutex by the thread that holds it, which would deadlock bionic's, is let
+// through as a recursive one (logged once) rather than hang the title.
+constexpr u32 kNormal = 0, kRecursive = 1, kErrorCheck = 2;
+constexpr int kEperm = 1, kEdeadlk = 35;  // Linux/ARM
+
+struct Mutex {
+    std::mutex m;
+    std::condition_variable cv;
+    std::atomic<u32> type{kNormal};
+    bool held = false;
+    std::thread::id owner;
+    u32 depth = 0;
+
+    int lock() {
+        const auto self = std::this_thread::get_id();
+        std::unique_lock lk(m);
+        if (held && owner == self) {
+            const u32 t = type.load(std::memory_order_relaxed);
+            if (t == kErrorCheck) return kEdeadlk;
+            if (t == kNormal) {
+                static std::atomic<bool> warned{false};
+                if (!warned.exchange(true)) LOGW("thread: a normal mutex relocked by its owner (let through)");
+            }
+            ++depth;
+            return 0;
+        }
+        cv.wait(lk, [&] { return !held; });
+        held = true;
+        owner = self;
+        depth = 1;
+        return 0;
+    }
+    int unlock() {
+        std::unique_lock lk(m);
+        const u32 t = type.load(std::memory_order_relaxed);
+        if (!held) return t == kNormal ? 0 : kEperm;
+        if (t != kNormal && owner != std::this_thread::get_id()) return kEperm;
+        if (--depth > 0) return 0;
+        held = false;
+        owner = {};
+        lk.unlock();
+        cv.notify_one();
+        return 0;
+    }
+};
+// What a condition variable waits with: unlock and lock of the guest mutex
+struct MutexLock {
+    Mutex* mx;
+    void lock() { mx->lock(); }
+    void unlock() { mx->unlock(); }
+};
+// The type a statically initialised word stands for (bionic: 0x4000 recursive, 0x8000 errorcheck)
+u32 static_type(u32 word) {
+    switch (word & 0xC000) {
+    case 0x4000: return kRecursive;
+    case 0x8000: return kErrorCheck;
+    default: return kNormal;
+    }
+}
+
+Registry<Mutex> g_mutexes;
 Registry<std::condition_variable_any> g_conds;
+
+Mutex& mutex_of(gaddr word) {
+    return g_mutexes.get(word, [](Mutex& mx, u32 old) { mx.type.store(static_type(old)); });
+}
 
 struct Sem {
     std::mutex m;
@@ -131,13 +223,12 @@ HLE(pthread_create) {
     u32 tid = g_next_tid++;
     auto* t = new Thread();
     t->detached = detached;
-    {
-        std::lock_guard lk(g_threads_lock);
-        g_threads[tid] = t;
-    }
     mem::write<u32>(out, tid);
     LOGI("thread: %u starts at 0x%08x (stack %u KiB)", tid, start, stack / 1024);
-    t->host = std::thread([t, tid, start, arg, stack] {
+    // The record is made whole under the lock before anyone can find it: a joiner sees its host
+    // thread, and a detached thread that ends at once waits here before taking its record out
+    std::lock_guard threads_lk(g_threads_lock);
+    std::thread host([t, tid, start, arg, stack, detached] {
         threads::started();
 #if defined(__PROSPERO__)
         ps5_fp_ieee();  // a console thread starts flushing denormals; Android's do not
@@ -145,23 +236,39 @@ HLE(pthread_create) {
         Cpu& cpu = Cpu::current();
         cpu.thread_id = tid;
         cpu.name = "t" + std::to_string(tid);
-        t->result = cpu.run_thread(start, arg, stack);
+        const u32 result = cpu.run_thread(start, arg, stack);
         LOGI("thread: %u ended", tid);
+        // Its guest code has ended: the guest CPU (Jits, stack, errno word) is released
+        cpu::release_thread();
+        if (detached) {  // nobody joins it: its record goes now
+            std::lock_guard lk(g_threads_lock);
+            g_threads.erase(tid);
+            delete t;
+        } else {
+            t->result = result;  // read by pthread_join after the host thread has ended
+        }
     });
-    if (detached) t->host.detach();
+    if (detached) host.detach();
+    else t->host = std::move(host);
+    g_threads[tid] = t;
     c.ret(0);
 }
 HLE(pthread_join) {
     u32 tid = A(c, 0);
+    if (tid == c.thread_id) return c.ret(35);  // EDEADLK
     Thread* t = nullptr;
     {
+        // Taken out of the table: a second join (or one racing this) finds nothing
         std::lock_guard lk(g_threads_lock);
         auto it = g_threads.find(tid);
-        if (it != g_threads.end()) t = it->second;
+        if (it == g_threads.end()) return c.ret(3);  // ESRCH
+        if (it->second->detached) return c.ret(22);  // EINVAL
+        t = it->second;
+        g_threads.erase(it);
     }
-    if (!t || t->detached) return c.ret(3);  // ESRCH
     t->host.join();
     if (A(c, 1)) mem::write<u32>(A(c, 1), t->result);
+    delete t;
     c.ret(0);
 }
 HLE(pthread_self) { c.ret(c.thread_id); }
@@ -208,22 +315,20 @@ HLE(pthread_mutexattr_settype) {
     c.ret(0);
 }
 HLE(pthread_mutex_init) {
-    g_mutexes.reset(A(c, 0));
+    // pthread_mutexattr_t holds the type (pthread_mutexattr_settype); no attributes: normal
+    const gaddr attr = A(c, 1);
+    const u32 t = attr ? (mem::read<u32>(attr) & 0xF) : kNormal;
+    const u32 type = t <= kErrorCheck ? t : kNormal;
+    g_mutexes.reinit(A(c, 0), [type](Mutex& mx, u32) { mx.type.store(type); });
     c.ret(0);
 }
 HLE(pthread_mutex_destroy) { c.ret(0); }  // the host object is kept: cheap, and safe on reuse
-HLE(pthread_mutex_lock) {
-    g_mutexes.get(A(c, 0)).lock();
-    c.ret(0);
-}
-HLE(pthread_mutex_unlock) {
-    g_mutexes.get(A(c, 0)).unlock();
-    c.ret(0);
-}
+HLE(pthread_mutex_lock) { c.ret(u32(mutex_of(A(c, 0)).lock())); }
+HLE(pthread_mutex_unlock) { c.ret(u32(mutex_of(A(c, 0)).unlock())); }
 
 // ---- condition variables ------------------------------------------------------------------------------
 HLE(pthread_cond_init) {
-    g_conds.reset(A(c, 0));
+    g_conds.reinit(A(c, 0), [](std::condition_variable_any&, u32) {});
     c.ret(0);
 }
 HLE(pthread_cond_destroy) { c.ret(0); }
@@ -237,22 +342,24 @@ HLE(pthread_cond_broadcast) {
 }
 HLE(pthread_cond_wait) {
     auto& cv = g_conds.get(A(c, 0));
-    auto& m = g_mutexes.get(A(c, 1));
+    MutexLock m{&mutex_of(A(c, 1))};
     cv.wait(m);
     c.ret(0);
 }
 HLE(pthread_cond_timedwait) {
     auto& cv = g_conds.get(A(c, 0));
-    auto& m = g_mutexes.get(A(c, 1));
+    MutexLock m{&mutex_of(A(c, 1))};
     auto r = cv.wait_until(m, to_tp(abs_deadline(A(c, 2))));
     c.ret(r == std::cv_status::timeout ? 110 : 0);  // ETIMEDOUT
 }
 
 // ---- semaphores ------------------------------------------------------------------------------------
 HLE(sem_init) {
-    gaddr s = A(c, 0);
-    g_sems.reset(s);
-    g_sems.get(s).count = A(c, 2);
+    const u32 value = A(c, 2);
+    g_sems.reinit(A(c, 0), [value](Sem& s, u32) {
+        std::lock_guard lk(s.m);
+        s.count = value;
+    });
     c.ret(0);
 }
 HLE(sem_post) {

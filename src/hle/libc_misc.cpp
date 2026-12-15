@@ -177,8 +177,20 @@ std::tm get_tm(gaddr t) {
 }  // namespace
 
 HLE(clock_gettime) {
+    // Linux's clock ids: 0 realtime, 5 realtime (coarse), 2 and 3 the process's and the thread's
+    // CPU time; the others (1, 4, 6, 7: monotonic, raw, coarse, boot time) monotonic
+    clockid_t id = CLOCK_MONOTONIC;
+    switch (A(c, 0)) {
+    case 0:
+    case 5: id = CLOCK_REALTIME; break;
+#if defined(CLOCK_PROCESS_CPUTIME_ID) && defined(CLOCK_THREAD_CPUTIME_ID)
+    case 2: id = CLOCK_PROCESS_CPUTIME_ID; break;
+    case 3: id = CLOCK_THREAD_CPUTIME_ID; break;
+#endif
+    default: break;
+    }
     struct timespec ts;
-    ::clock_gettime(A(c, 0) == 0 ? CLOCK_REALTIME : CLOCK_MONOTONIC, &ts);
+    ::clock_gettime(id, &ts);
     mem::write<s32>(A(c, 1), s32(ts.tv_sec));
     mem::write<s32>(A(c, 1) + 4, s32(ts.tv_nsec));
     c.ret(0);

@@ -85,8 +85,31 @@ gaddr make_thunk(const std::string& name, HleFn fn) {
 struct Cpu::Level {
     std::unique_ptr<struct CpuCallbacks> cb;
     std::unique_ptr<Dynarmic::A32::Jit> jit;
+    size_t processor = 0;  // its id in the exclusive monitor
     bool returned = false;
 };
+
+namespace {
+// Exclusive-monitor processor ids: a released CPU's ids are used again (cpu::release_thread)
+std::mutex g_processor_lock;
+std::vector<size_t> g_free_processors;
+
+size_t take_processor() {
+    std::lock_guard lk(g_processor_lock);
+    if (!g_free_processors.empty()) {
+        const size_t id = g_free_processors.back();
+        g_free_processors.pop_back();
+        return id;
+    }
+    return g_next_processor.fetch_add(1);
+}
+
+void give_processor(size_t id) {
+    if (g_monitor) g_monitor->ClearProcessor(id);
+    std::lock_guard lk(g_processor_lock);
+    g_free_processors.push_back(id);
+}
+}  // namespace
 
 class Cp15 final : public Dynarmic::A32::Coprocessor {
 public:
@@ -210,7 +233,14 @@ Cpu::Cpu() {
     import_cycles.reset(new std::atomic<u64>[kProfiled]());
 }
 
-Cpu::~Cpu() = default;
+Cpu::~Cpu() {
+    std::vector<size_t> ids;
+    for (auto& lv : levels_) ids.push_back(lv->processor);
+    levels_.clear();  // the Jits first, then their ids go back
+    for (size_t id : ids) give_processor(id);
+    if (stack_base_) mem::heap_free(stack_base_);
+    if (errno_addr) mem::heap_free(errno_addr);
+}
 
 Cpu::Level& Cpu::level(int depth) {
     while (int(levels_.size()) <= depth) {
@@ -219,11 +249,12 @@ Cpu::Level& Cpu::level(int depth) {
         lv->cb->cpu = this;
         Dynarmic::A32::UserConfig conf{};
         conf.callbacks = lv->cb.get();
-        conf.processor_id = g_next_processor.fetch_add(1);
+        conf.processor_id = take_processor();
         if (conf.processor_id >= kMaxProcessors) {
             LOGE("cpu: more than %zu guest CPUs", kMaxProcessors);
             std::abort();
         }
+        lv->processor = conf.processor_id;
         conf.global_monitor = g_monitor;
         conf.arch_version = Dynarmic::A32::ArchVersion::v7;
         conf.fastmem_pointer = reinterpret_cast<uintptr_t>(mem::base);
@@ -465,11 +496,9 @@ void report_profile(int frames, int top) {
     s_tsc = tsc;
     double frame_ms = ms / frames;
 
-    std::vector<Cpu*> all;
-    {
-        std::lock_guard lk(g_all_lock);
-        all = g_all;
-    }
+    // Held throughout: a thread that ends releases its Cpu (release_thread) only outside this
+    std::lock_guard all_lk(g_all_lock);
+    const std::vector<Cpu*>& all = g_all;
     u32 n;
     {
         std::lock_guard lk(g_table_lock);
@@ -506,6 +535,17 @@ void set_profiling(bool on) { g_profiling = on; }
 void set_guest_errno(u32 value) {
     Cpu& c = Cpu::current();
     mem::write<u32>(c.errno_addr, value);
+}
+
+void release_thread() {
+    Cpu* c = t_cpu;
+    if (!c || c->thread_id == 1 || c->depth() >= 0) return;  // the main thread, or still in guest code
+    {
+        std::lock_guard lk(g_all_lock);
+        g_all.erase(std::remove(g_all.begin(), g_all.end(), c), g_all.end());
+    }
+    t_cpu = nullptr;
+    delete c;
 }
 
 }  // namespace cpu

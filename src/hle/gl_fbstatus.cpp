@@ -19,10 +19,13 @@ struct Fb {
     std::uint64_t complete_at = 0;          // the storage generation it was found complete in; 0: not known
 };
 
+// Framebuffer objects belong to a context, and each thread of the game has its own context current
+// (the loaders' shared contexts): the binding and the framebuffers are followed per thread.
+// Renderbuffers are shared between the contexts, so a storage change counts for every thread.
 std::mutex g_lock;
-unsigned g_bound = 0;              // the game's GL_FRAMEBUFFER binding
-std::uint64_t g_generation = 1;    // bumped when any renderbuffer's storage changes
-std::map<unsigned, Fb> g_fbs;
+thread_local unsigned g_bound = 0;          // this thread's GL_FRAMEBUFFER binding
+std::uint64_t g_generation = 1;             // bumped when any renderbuffer's storage changes
+thread_local std::map<unsigned, Fb> g_fbs;  // this thread's framebuffers
 std::uint64_t g_answered = 0, g_asked = 0;
 
 }  // namespace

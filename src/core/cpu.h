@@ -99,6 +99,10 @@ void report_profile(int frames, int top = 5);
 // made exact), as other emulators offer them; set before any guest code runs.
 void set_unsafe_fp(bool on);
 void set_profiling(bool on);  // the import profile (report_profile); off: imports are not timed
+// The calling thread's guest CPU, released once its guest code has ended for good (a guest thread's
+// last act): its Jits, guest stack and errno word, its processor ids back to the free list. Never
+// for the main thread, nor from inside guest code.
+void release_thread();
 }  // namespace cpu
 
 }  // namespace lcs

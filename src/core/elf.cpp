@@ -37,11 +37,19 @@ constexpr s32 DT_NULL = 0, DT_NEEDED = 1, DT_PLTRELSZ = 2, DT_HASH = 4, DT_STRTA
               DT_INIT_ARRAYSZ = 27;
 constexpr u32 R_ARM_NONE = 0, R_ARM_ABS32 = 2, R_ARM_GLOB_DAT = 21, R_ARM_JUMP_SLOT = 22,
               R_ARM_RELATIVE = 23;
-constexpr u8 STB_WEAK = 2;
+constexpr u8 STB_WEAK = 2, STT_OBJECT = 1;
 
 std::unordered_map<std::string, gaddr> g_data;
 std::vector<ElfModule*> g_modules;
 gaddr g_next_base = layout::kImageBase;
+
+// Whether anything defines the symbol (provided data, an HLE function or a loaded module)
+bool defined(const std::string& symbol) {
+    if (g_data.count(symbol) || hle::has(symbol)) return true;
+    for (auto* m : g_modules)
+        if (m->find(symbol)) return true;
+    return false;
+}
 
 }  // namespace
 
@@ -157,9 +165,14 @@ bool ElfModule::relocate() {
                 std::string sname = mem::str(strtab_ + s.name);
                 if (s.shndx != 0) {
                     S = base + s.value;  // defined here (preemption by HLE is done with hook())
+                } else if ((s.info >> 4) == STB_WEAK && (s.info & 0xF) == STT_OBJECT && !defined(sname)) {
+                    // A weak data object nothing defines is 0, as Android's linker leaves it: the
+                    // code tests its address. A thunk in its place would be read as data, or
+                    // written over. (Weak functions keep their logging stub, which returns 0.)
+                    S = 0;
+                    LOGI("elf: %s: weak %s is not defined (0)", name.c_str(), sname.c_str());
                 } else {
                     S = elf::resolve(sname);
-                    if (!S && (s.info >> 4) != STB_WEAK) LOGW("elf: %s: %s unresolved", name.c_str(), sname.c_str());
                 }
             }
             switch (type) {

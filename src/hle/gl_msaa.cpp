@@ -40,16 +40,19 @@ struct Framebuffer {
     GLuint color_tex = 0;  // the colour attachment, when it is a texture
     GLenum textarget = 0;
     int level = 0;
-    std::set<GLuint> rbs;  // renderbuffers attached to it
-    bool ms = false;       // its colour texture attached multisampled
+    std::map<GLenum, GLuint> rbs;  // attachment point -> the renderbuffer attached there
+    bool ms = false;               // its colour texture attached multisampled
 };
 
 std::mutex g_lock;
 int g_samples = 0;
 long g_min_area = 0;  // a fifth of the screen
-GLuint g_fbo = 0, g_rb = 0;  // the game's current bindings
+// Framebuffers belong to a context and each of the game's threads has its own current: the
+// bindings and the framebuffers are followed per thread. Renderbuffers are shared between the
+// contexts, so they are followed for all.
+thread_local GLuint g_fbo = 0, g_rb = 0;  // this thread's bindings
 std::map<GLuint, Renderbuffer> g_rbs;
-std::map<GLuint, Framebuffer> g_fbs;
+thread_local std::map<GLuint, Framebuffer> g_fbs;
 
 // The size of a texture's level 0 (binds it for the query, then puts the game's binding back)
 bool texture_size(GLenum textarget, GLuint tex, int& w, int& h) {
@@ -81,7 +84,7 @@ void make_fb_ms(GLuint fbo, Framebuffer& fb, GLenum target) {
         static std::set<GLuint> logged;
         if (logged.insert(fbo).second) LOGI("gl: MSAA %dx on the game's framebuffer %u", g_samples, fbo);
     }
-    for (GLuint rb : fb.rbs) make_rb_ms(rb, g_rbs[rb]);
+    for (const auto& [attachment, rb] : fb.rbs) make_rb_ms(rb, g_rbs[rb]);
 }
 
 bool large(GLenum textarget, GLuint tex) {
@@ -153,15 +156,19 @@ void on_bind_renderbuffer(unsigned, unsigned rb) {
 }
 
 bool on_framebuffer_texture2d(unsigned target, unsigned attachment, unsigned textarget, unsigned tex, int level) {
-    if (!g_samples || !g_fbo || attachment != GL_COLOR_ATTACHMENT0) return false;
+    if (!g_samples || !g_fbo) return false;
     std::lock_guard lk(g_lock);
+    if (attachment != GL_COLOR_ATTACHMENT0) {  // a texture there: no renderbuffer there any more
+        if (auto it = g_fbs.find(g_fbo); it != g_fbs.end()) it->second.rbs.erase(attachment);
+        return false;
+    }
     Framebuffer& fb = g_fbs[g_fbo];
     fb.color_tex = tex;
     fb.textarget = textarget;
     fb.level = level;
     fb.ms = false;
     bool has_ms_rb = false;
-    for (GLuint rb : fb.rbs) has_ms_rb = has_ms_rb || g_rbs[rb].ms;
+    for (const auto& [attachment, rb] : fb.rbs) has_ms_rb = has_ms_rb || g_rbs[rb].ms;
     if (tex && level == 0 && (large(textarget, tex) || has_ms_rb)) {
         make_fb_ms(g_fbo, fb, target);
         return true;
@@ -173,8 +180,10 @@ bool on_framebuffer_renderbuffer(unsigned target, unsigned attachment, unsigned 
     if (!g_samples || !g_fbo) return false;
     std::lock_guard lk(g_lock);
     Framebuffer& fb = g_fbs[g_fbo];
-    // the game re-attaches the same renderbuffer at every bind: nothing to change then
-    if (rb) fb.rbs.insert(rb);
+    // the game re-attaches the same renderbuffer at every bind: nothing to change then. A detach
+    // or another renderbuffer in its place leaves the old one out of this framebuffer.
+    if (rb) fb.rbs[attachment] = rb;
+    else fb.rbs.erase(attachment);
     api.fb_rb(target, attachment, rbtarget, rb);
     if (!rb) return true;
     Renderbuffer& r = g_rbs[rb];
@@ -212,7 +221,9 @@ void on_delete_renderbuffers(int n, const unsigned* rbs) {
     std::lock_guard lk(g_lock);
     for (int i = 0; i < n; ++i) {
         g_rbs.erase(rbs[i]);
-        for (auto& [id, fb] : g_fbs) fb.rbs.erase(rbs[i]);
+        for (auto& [id, fb] : g_fbs)
+            for (auto it = fb.rbs.begin(); it != fb.rbs.end();)
+                it = it->second == rbs[i] ? fb.rbs.erase(it) : std::next(it);
         if (rbs[i] == g_rb) g_rb = 0;
     }
 }

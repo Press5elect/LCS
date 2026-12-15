@@ -28,6 +28,7 @@ struct Obj {
     u32 len = 0;       // Array: elements
     u32 elem = 1;      // Array: element size
     std::vector<jhandle> objs;  // object arrays
+    u32 refs = 1;      // references the game holds (local and global); freed at 0
 };
 constexpr u32 kHandleBase = 0x60000000;
 std::recursive_mutex g_lock;
@@ -57,10 +58,24 @@ Obj* get(jhandle h) {
     return &g_objs[idx];
 }
 
+// Another reference to the same object (NewGlobalRef, NewLocalRef, an array element handed out):
+// the handle is the same, so IsSameObject holds, and the object lives until every one is deleted.
+jhandle add_ref(jhandle h) {
+    std::lock_guard lk(g_lock);
+    Obj* o = get(h);
+    if (!o) return 0;
+    if (o->kind != Obj::Class) ++o->refs;  // classes live forever
+    return h;
+}
+
 void release(jhandle h) {
     std::lock_guard lk(g_lock);
     Obj* o = get(h);
     if (!o || o->kind == Obj::Class) return;  // classes live forever
+    if (o->refs > 1) {
+        --o->refs;
+        return;
+    }
     if (o->kind == Obj::Array && o->data) mem::heap_free(o->data);
     *o = Obj{};
     g_free.push_back((h - kHandleBase) / 4);
@@ -192,23 +207,10 @@ J(FatalError) {
 }
 J(Zero) { c.ret(0); }
 J(PopLocalFrame) { c.ret(A(c, 1)); }
-J(NewGlobalRef) {
-    Obj* o = get(A(c, 1));
-    if (!o) return c.ret(0);
-    if (o->kind == Obj::Class) return c.ret(A(c, 1));
-    Obj copy = *o;
-    if (copy.kind == Obj::Array && copy.data) {  // the copy shares nothing it could free twice
-        gaddr d = mem::heap_alloc(copy.len * copy.elem);
-        std::memcpy(mem::g2h(d), mem::g2h(copy.data), copy.len * copy.elem);
-        copy.data = d;
-    }
-    c.ret(add(copy));
-}
+J(NewGlobalRef) { c.ret(add_ref(A(c, 1))); }
 J(DeleteRef) { release(A(c, 1)); }
 J(IsSameObject) { c.ret(A(c, 1) == A(c, 2) ? 1 : 0); }
-J(NewLocalRef) {
-    c.r(0) = A(c, 1);
-}
+J(NewLocalRef) { c.ret(add_ref(A(c, 1))); }
 J(AllocObject) { c.ret(new_object(class_name(A(c, 1)))); }
 J(NewObject) {
     jhandle o = new_object(class_name(A(c, 1)));
@@ -286,13 +288,21 @@ J(GetStringUTFChars) {
     if (A(c, 2)) mem::write<u8>(A(c, 2), 1);
     c.ret(g);
 }
+// A region past the string's end is refused (Java throws StringIndexOutOfBoundsException): nothing
+// is written.
+bool region_ok(const Obj* o, u32 start, u32 len) {
+    if (o && u64(start) + len <= o->str.size()) return true;
+    LOGW("jni: string region %u+%u outside a string of %zu", start, len, o ? o->str.size() : size_t(0));
+    return false;
+}
 J(GetStringRegion) {
     Obj* o = get(A(c, 1));
-    for (u32 i = 0; o && i < A(c, 3); ++i) mem::write<u16>(A(c, 4) + i * 2, u8(o->str[A(c, 2) + i]));
+    if (!region_ok(o, A(c, 2), A(c, 3))) return;
+    for (u32 i = 0; i < A(c, 3); ++i) mem::write<u16>(A(c, 4) + i * 2, u8(o->str[A(c, 2) + i]));
 }
 J(GetStringUTFRegion) {
     Obj* o = get(A(c, 1));
-    if (o) std::memcpy(mem::g2h(A(c, 4)), o->str.data() + A(c, 2), A(c, 3));
+    if (region_ok(o, A(c, 2), A(c, 3))) std::memcpy(mem::g2h(A(c, 4)), o->str.data() + A(c, 2), A(c, 3));
 }
 J(GetArrayLength) {
     Obj* o = get(A(c, 1));
@@ -306,9 +316,14 @@ J(NewObjectArray) {
     o.len = A(c, 1);
     c.ret(add(o));
 }
-J(GetObjectArrayElement) {
-    Obj* o = get(A(c, 1));
-    c.ret(o && A(c, 2) < o->objs.size() ? o->objs[A(c, 2)] : 0);
+J(GetObjectArrayElement) {  // a new local reference to the element, as JNI hands out
+    jhandle e = 0;
+    {
+        std::lock_guard lk(g_lock);
+        Obj* o = get(A(c, 1));
+        if (o && A(c, 2) < o->objs.size()) e = o->objs[A(c, 2)];
+    }
+    c.ret(e ? add_ref(e) : 0);
 }
 J(SetObjectArrayElement) {
     Obj* o = get(A(c, 1));
