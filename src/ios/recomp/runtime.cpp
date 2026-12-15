@@ -123,7 +123,8 @@ bool init(const macho::Image& game) {
         g_by_addr[a] = rc_table[i].fn;
         mem::write<u32>(a, 0xD4000001u | ((kSvcBase + i) << 5));  // svc #(kSvcBase + i)
     }
-    LOGI("recomp: %u functions run as recompiled code", rc_table_size);
+    // (the marker: ps5/tools/stage-notices.py --check refuses an eboot.bin that holds it)
+    LOGI("recomp: %u functions run as recompiled code (%s)", rc_table_size, "LCS_RECOMP_PRIVATE_BUILD: never publish");
     return true;
 }
 

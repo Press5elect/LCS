@@ -25,7 +25,7 @@ sdk=$(bash "$ps5/tools/setup-sdk.sh")
 build="$root/build/ps5"
 ninja=$(command -v ninja || echo "$HOME/.local/bin/ninja")
 # The newest installed clang (its compiler-rt builtins are linked into the title)
-newest_clang=$(ls -d /usr/lib/llvm-*/bin/clang 2>/dev/null | sort -V | tail -1)
+newest_clang=$(ls -d /usr/lib/llvm-*/bin/clang 2>/dev/null | sort -V | tail -1 || true)  # (none: not an error)
 export PS5_CLANG=${PS5_CLANG:-${newest_clang:-$(command -v clang || true)}}
 version=${LCS_VERSION:-test-$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo local)}
 

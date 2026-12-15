@@ -116,6 +116,8 @@ inline void write(const std::string& path) {
     using namespace detail;
     if (!g_on) return;
     g_on = false;
+    // Quit comes from inside a frame: the sampling thread stops signalling before the file is written
+    g_in_frame.store(false, std::memory_order_release);
     std::FILE* f = std::fopen(path.c_str(), "w");
     if (!f) {
         LOGW("probe: %s could not be written", path.c_str());

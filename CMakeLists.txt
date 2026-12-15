@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #
 # This file builds the PC test program (gtalcs-host): the same loader and HLE as the console
-# title, with Mesa off screen for graphics. The console build is tools/build-ps5.sh.
+# title, with Mesa off screen for graphics. The console build is ps5/tools/build.sh.
 cmake_minimum_required(VERSION 3.20)
 project(PS5_GTALCS LANGUAGES C CXX)
 

@@ -1,8 +1,9 @@
 // PS5_GTALCS - frame pacing: the game's frames start at the rate it was made for (60 a second),
 // not as fast as the display allows. Both games time their cutscenes, animation and sound for
 // that rate; unpaced, they ran anywhere from 60 to 120 frames a second (the boot logs of
-// test-5c2e188: averages from 61 to 114 fps). A frame that runs late is not caught up: the next
-// one starts a full period after it.
+// test-5c2e188: averages from 61 to 114 fps). A frame that starts up to one period late keeps the
+// schedule (the next one starts at its own time, less than a period later); one that starts more
+// than a period late is not caught up: the schedule starts afresh from it, a full period on.
 //
 // Each report gives the time between frame starts over the last interval (min / average / max)
 // and how many frames took over 1.5 periods, so a log shows how even the frame rate was.

@@ -143,6 +143,12 @@ printf '==> %s: %s (eboot.bin %s bytes)\n' "$title_id" "$app" "$(stat -c %s "$ap
         echo "$dep: $(git -C "$root/vendor/$dep" rev-parse HEAD 2>/dev/null)$([[ -d $ps5/patches/$dep ]] && echo " (+ ps5/patches/$dep)")"
     done
     [[ -f $root/vendor/mpg123/.sha256 ]] && echo "mpg123: release tarball, SHA-256 $(cut -d' ' -f1 "$root/vendor/mpg123/.sha256")"
+    # (stage-notices.py --check refuses "linked": game-derived code, a private build)
+    if [[ " ${libraries[*]} " == *"/liblcs_recomp.a "* || " ${libraries[*]} " == *" liblcs_recomp.a "* ]]; then
+        echo "recompiled game code: linked (LCS_RECOMP_DIR; a private build, never publish it)"
+    else
+        echo "recompiled game code: none"
+    fi
 } > "$app/BUILD.txt"
 # The notices beside eboot.bin: LEGAL.txt and licenses/, each part with its revision
 python3 "$ps5/tools/stage-notices.py" "$app" "$vulkan" "$mesa"

@@ -126,6 +126,11 @@ struct pad_player_state {
 
 static struct pad_player_state pad_states[PAD_PLAYERS];
 static bool pad_service;
+/* pad_open was called: while the user or pad service is not there, pad_poll asks again each scan. */
+static bool pad_wanted;
+static bool pad_service_said;
+/* The user who started the title: player 0 is kept for them. */
+static int32_t pad_initial_user = -1;
 static double pad_next_scan;
 /* A user whose controller would not open, said once rather than every scan. */
 static int32_t pad_unopened = -1;
@@ -205,12 +210,17 @@ pad_scan(void)
       if (!signed_in)
          pad_player_close(player, "signed out");
    }
+   /* Player 0 is the starting user's; another user takes it only while that user is not signed in. */
+   bool initial_signed_in = false;
+   for (int i = 0; i < 4; i++)
+      initial_signed_in |= list.user_id[i] >= 0 && list.user_id[i] == pad_initial_user;
    for (int i = 0; i < 4; i++) {
       const int32_t user = list.user_id[i];
       bool known = user < 0;
       for (int player = 0; player < PAD_PLAYERS && !known; player++)
          known = pad_states[player].handle >= 0 && pad_states[player].user == user;
-      for (int player = 0; player < PAD_PLAYERS && !known; player++) {
+      const int first = user == pad_initial_user || !initial_signed_in ? 0 : 1;
+      for (int player = first; player < PAD_PLAYERS && !known; player++) {
          if (pad_states[player].handle < 0) {
             (void)pad_player_open(player, user, 1);
             break;
@@ -219,20 +229,34 @@ pad_scan(void)
    }
 }
 
+/* The user and pad services, and the starting user's controller as player 0. */
+static bool
+pad_start_service(int attempts)
+{
+   (void)sceUserServiceInitialize(NULL);
+   int32_t user = -1;
+   if (sceUserServiceGetInitialUser(&user) < 0 || scePadInit() < 0) {
+      if (!pad_service_said)
+         say("pad: no user or no pad service (asked again every second)");
+      pad_service_said = true;
+      return false;
+   }
+   pad_service = true;
+   pad_initial_user = user;
+   if (pad_service_said)
+      say("pad: the pad service is there now");
+   const bool opened = pad_player_open(0, user, attempts);
+   pad_scan();
+   return opened;
+}
+
 bool
 pad_open(void)
 {
    for (int player = 0; player < PAD_PLAYERS; player++)
       pad_rest(&pad_states[player]);
-   (void)sceUserServiceInitialize(NULL);
-   int32_t user = -1;
-   if (sceUserServiceGetInitialUser(&user) < 0 || scePadInit() < 0) {
-      say("pad: no user or no pad service");
-      return false;
-   }
-   pad_service = true;
-   const bool opened = pad_player_open(0, user, 10);
-   pad_scan();
+   pad_wanted = true;
+   const bool opened = pad_start_service(10);
    pad_next_scan = now_seconds() + PAD_SCAN_SECONDS;
    return opened;
 }
@@ -264,8 +288,11 @@ pad_fill(const struct pad_player_state *state, struct pad *pad)
 void
 pad_poll(struct pad *pad)
 {
-   if (pad_service && now_seconds() >= pad_next_scan) {
-      pad_scan();
+   if (pad_wanted && now_seconds() >= pad_next_scan) {
+      if (pad_service)
+         pad_scan();
+      else
+         (void)pad_start_service(1);
       pad_next_scan = now_seconds() + PAD_SCAN_SECONDS;
    }
    static struct pad_sample samples[64];

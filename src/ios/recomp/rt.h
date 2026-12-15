@@ -202,22 +202,22 @@ static inline double rc_dmax(double a, double b) {
     if (a == 0 && b == 0) return rc_bitsd(rc_dbits(a) & rc_dbits(b));
     return a > b ? a : b;
 }
-// FMINNM / FMAXNM: a quiet NaN against a number gives the number
+// FMINNM / FMAXNM: a quiet NaN against a number gives the number; two quiet NaNs give the first
 static inline float rc_fminnm(float a, float b) {
     if (rc_snanf(a) || rc_snanf(b)) return rc_nan2f(a, b);
-    if (a != a) return b;
+    if (a != a) return b != b ? a : b;  // two quiet NaNs: the first (FPProcessNaNs)
     if (b != b) return a;
     return rc_fmin(a, b);
 }
 static inline float rc_fmaxnm(float a, float b) {
     if (rc_snanf(a) || rc_snanf(b)) return rc_nan2f(a, b);
-    if (a != a) return b;
+    if (a != a) return b != b ? a : b;  // two quiet NaNs: the first (FPProcessNaNs)
     if (b != b) return a;
     return rc_fmax(a, b);
 }
 static inline double rc_dmaxnm(double a, double b) {
     if (rc_snand(a) || rc_snand(b)) return rc_nan2d(a, b);
-    if (a != a) return b;
+    if (a != a) return b != b ? a : b;  // two quiet NaNs: the first (FPProcessNaNs)
     if (b != b) return a;
     return rc_dmax(a, b);
 }
@@ -264,7 +264,7 @@ static inline float rc_d2f(double d) { if (d != d) { uint64_t u = rc_dbits(d) | 
 
 static inline double rc_dminnm(double a, double b) {
     if (rc_snand(a) || rc_snand(b)) return rc_nan2d(a, b);
-    if (a != a) return b;
+    if (a != a) return b != b ? a : b;  // two quiet NaNs: the first (FPProcessNaNs)
     if (b != b) return a;
     return rc_dmin(a, b);
 }

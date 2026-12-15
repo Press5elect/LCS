@@ -58,8 +58,10 @@
 #include <atomic>
 #include <chrono>
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <map>
 #include <string>
@@ -82,13 +84,22 @@ bool is_dir(const std::string& p) {
     return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-// The first *.apk in dir, or "".
+// Whether name ends in ext (lower case, e.g. ".apk"), in any case: main_title.cpp accepts .APK too
+bool ends_with_ci(const std::string& name, const char* ext) {
+    const size_t k = std::strlen(ext);
+    if (name.size() <= k) return false;
+    for (size_t i = 0; i < k; ++i)
+        if (std::tolower(static_cast<unsigned char>(name[name.size() - k + i])) != ext[i]) return false;
+    return true;
+}
+
+// The first *.apk (any case) in dir, or "".
 std::string find_apk(const std::string& dir) {
     std::string found;
     if (DIR* d = opendir(dir.c_str())) {
         while (dirent* e = readdir(d)) {
             std::string n = e->d_name;
-            if (n.size() > 4 && n.compare(n.size() - 4, 4, ".apk") == 0) {
+            if (ends_with_ci(n, ".apk")) {
                 found = dir + "/" + n;
                 break;
             }
@@ -103,7 +114,7 @@ int count_obbs(const std::string& dir) {
     if (DIR* d = opendir(dir.c_str())) {
         while (dirent* e = readdir(d)) {
             std::string s = e->d_name;
-            if (s.size() > 4 && s.compare(s.size() - 4, 4, ".obb") == 0) ++n;
+            if (ends_with_ci(s, ".obb")) ++n;
         }
         closedir(d);
     }

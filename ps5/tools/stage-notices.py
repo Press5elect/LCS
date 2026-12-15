@@ -13,7 +13,8 @@ Called by ps5/tools/link-title.sh after it packages the title. It writes, beside
   licenses/<part>/...       the licence texts each part requires
 
 --check refuses a folder whose notices are missing, name a part with uncommitted changes, or
-lack the attribution "PS5_GTALCS by Press5elect" (a release runs it).
+lack the attribution "PS5_GTALCS by Press5elect", that holds anything but the title's own files, or
+whose eboot.bin carries recompiled game code (a release runs it).
 
 Based on PS5_VulkanTemplate's ps5/tools/stage-notices.py (Copyright (C) 2026 Mihawk, MIT).
 Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
@@ -60,8 +61,9 @@ LEGAL = """PS5_GTALCS - legal use
 {attribution}.
 
 PS5_GTALCS is a loader: it runs the Android release of a game, from the APK and OBB files the
-player supplies from their own copy. No game files are part of it: nothing from the game is in this
-folder, in its source or in its build. Use it only with a game you own, and don't share the game's
+player supplies from their own copy, or its iOS release, from the IPA the player supplies from their
+own copy. No game files are part of it: nothing from the game is in this folder, in its source or in
+its build. Use it only with a game you own, and don't share the game's
 files.
 
 PS5_GTALCS is free software under the GNU General Public License, version 3 or later, with the
@@ -88,7 +90,8 @@ def stage(app, vulkan, mesa_dir):
     copy(ROOT / "LICENSE", out / "title/GPL-3.0.txt")
     copy(ROOT / "NOTICE", out / "title/NOTICE")
     parts.append(dict(
-        id="title", name="PS5_GTALCS: the Android loader, its HLE of the game's imports, and the console layer "
+        id="title", name="PS5_GTALCS: the loader of the game's Android (APK and OBB) or iOS (IPA) release, its HLE of "
+                         "the game's imports, and the console layer "
                          "(ps5/src/platform.c from PS5_VulkanTemplate)",
         licence="GPL-3.0-or-later with the NOTICE's attribution terms; ps5/src/platform.c and platform.h MIT",
         copyright=["Copyright (C) 2026 Press5elect", "platform.c: Copyright (C) 2026 Mihawk"],
@@ -272,6 +275,50 @@ def stage(app, vulkan, mesa_dir):
     print(f"==> notices: LEGAL.txt, licenses/ ({len(parts)} parts{'; dirty: ' + ', '.join(dirty) if dirty else ''})")
 
 
+# What a title folder may hold: nothing else goes into a release (a game/ folder, the game's files,
+# saves, logs). licenses/ is the notices stage() writes.
+TITLE_FILES = {"eboot.bin", "LEGAL.txt", "README.md", "BUILD.txt", "sce_sys/param.json", "sce_sys/icon0.png",
+               "sce_sys/pic0.dds", "sce_sys/pic1.dds", "sce_sys/snd0.at9", "sce_module/libc.prx"}
+# The marker src/ios/recomp/runtime.cpp carries only in a build with recompiled game code
+RECOMP_MARKERS = [b"LCS_RECOMP_PRIVATE_BUILD", b"functions run as recompiled code"]
+
+
+def only_title_files(app):
+    problems = []
+    for f in sorted(app.rglob("*")):
+        rel = f.relative_to(app).as_posix()
+        if f.is_symlink():
+            problems.append(f"{rel}: a link, not the title's own file")
+        elif f.is_dir():
+            if rel not in ("sce_sys", "sce_module", "licenses") and not rel.startswith("licenses/"):
+                problems.append(f"{rel}/: not the title's (only eboot.bin, sce_sys/, sce_module/, licenses/, "
+                                "LEGAL.txt, README.md and BUILD.txt go into a release)")
+        elif rel not in TITLE_FILES and not rel.startswith("licenses/"):
+            problems.append(f"{rel}: not the title's (only eboot.bin, sce_sys/, sce_module/, licenses/, LEGAL.txt, "
+                            "README.md and BUILD.txt go into a release)")
+    return problems
+
+
+def recompiled_code(app):
+    """A build with recompiled game code (tools/recomp64, LCS_RECOMP_DIR) is private: never published."""
+    problems = []
+    cache = ROOT / "build/ps5/CMakeCache.txt"
+    if cache.exists():
+        m = re.search(r"^LCS_RECOMP_DIR:PATH=(.*)$", cache.read_text(errors="replace"), re.M)
+        if m and m.group(1).strip():
+            problems.append(f"build/ps5 is configured with recompiled game code (LCS_RECOMP_DIR={m.group(1).strip()}): "
+                            "a private build, never published")
+    eboot = app / "eboot.bin"
+    if eboot.exists():
+        data = eboot.read_bytes()
+        if any(mk in data for mk in RECOMP_MARKERS):
+            problems.append("eboot.bin holds recompiled game code: a private build, never published")
+    build = app / "BUILD.txt"
+    if build.exists() and re.search(r"^recompiled game code: linked", build.read_text(errors="replace"), re.M):
+        problems.append("BUILD.txt says recompiled game code is linked: a private build, never published")
+    return problems
+
+
 def check(app):
     problems = []
     legal = app / "LEGAL.txt"
@@ -289,6 +336,8 @@ def check(app):
     for name in ["eboot.bin", "sce_sys/param.json", "sce_module/libc.prx"]:
         if not (app / name).exists():
             problems.append(f"{name} is missing")
+    problems += only_title_files(app)
+    problems += recompiled_code(app)
     for p in problems:
         print(f"stage-notices --check: {p}", file=sys.stderr)
     if not problems:

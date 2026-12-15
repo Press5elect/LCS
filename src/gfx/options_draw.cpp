@@ -223,14 +223,15 @@ std::vector<std::string> wrap(const std::string& str, float w, float px) {
     return lines;
 }
 
-// The panel, laid out on a 1920x1080 frame and scaled to the display. Opaque, over a dark shade, and every
-// line of its footer wrapped inside it: the game's menu showed through and long lines ran past its edge.
-void build(const options::View& v, float scale) {
+// The panel, laid out on a 1920x1080 frame, scaled to fit the display (w x h) and centred on it. Opaque,
+// over a dark shade, and every line of its footer wrapped inside it: the game's menu showed through and
+// long lines ran past its edge.
+void build(const options::View& v, float scale, float w, float h) {
     const Color shade{0, 0, 0, 0.72f}, panel{0.06f, 0.07f, 0.09f, 1.0f}, chosen{0.16f, 0.36f, 0.78f, 1.0f},
         white{1, 1, 1, 1}, grey{0.78f, 0.80f, 0.84f, 1}, amber{1.0f, 0.75f, 0.25f, 1};
     const float s = scale;
     const float pw = 1240 * s, row = 54 * s, title = 88 * s, small = 26 * s, line = 36 * s;
-    const float W = 1920 * s, H = 1080 * s;
+    const float W = w, H = h;  // (16:9: 1920 * s by 1080 * s)
     const float px = (W - pw) / 2, inner = pw - 80 * s;
     std::vector<std::pair<std::string, Color>> foot;
     for (const auto& l : wrap(v.help, inner, small)) foot.push_back({l, grey});
@@ -338,7 +339,7 @@ void draw(int w, int h, void* (*get_proc)(const char*)) {
         }
     }
     g_verts.clear();
-    build(options::view(), float(h) / 1080.0f);
+    build(options::view(), std::min(float(w) / 1920.0f, float(h) / 1080.0f), float(w), float(h));
 
     gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     gl.glViewport(0, 0, w, h);

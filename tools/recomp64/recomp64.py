@@ -911,7 +911,8 @@ class Emitter:
                  "FDIV": "rc_{p}div({a}, {b})", "FMIN": "rc_{p}min({a}, {b})", "FMAX": "rc_{p}max({a}, {b})",
                  "FMINNM": "rc_{p}minnm({a}, {b})", "FMAXNM": "rc_{p}maxnm({a}, {b})", "FABD": "rc_{p}abd({a}, {b})"}
         FCMP = {"FCMEQ": "==", "FCMGT": ">", "FCMGE": ">="}
-        BIN_I = {"ADD": "({T})({a} + {b})", "SUB": "({T})({a} - {b})", "MUL": "({T})({a} * {b})",
+        # (products in uint64_t: 8- and 16-bit lanes would multiply as int and could overflow it)
+        BIN_I = {"ADD": "({T})({a} + {b})", "SUB": "({T})({a} - {b})", "MUL": "({T})((uint64_t){a} * {b})",
                  "CMEQ": "({a} == {b} ? ({T})~0ull : 0)", "CMHI": "({a} > {b} ? ({T})~0ull : 0)",
                  "CMHS": "({a} >= {b} ? ({T})~0ull : 0)", "CMTST": "(({a} & {b}) ? ({T})~0ull : 0)",
                  "UMIN": "({a} < {b} ? {a} : {b})", "UMAX": "({a} > {b} ? {a} : {b})",
@@ -984,7 +985,7 @@ class Emitter:
         if rest == "" and len(o) == 4 and base in ("MLA", "MLS"):
             dd, n, mm = self.vnum(o[1]), self.vnum(o[2]), self.vnum(o[3])
             sg = "+" if base == "MLA" else "-"
-            lanes_op(nl, lambda L: f"({T})(V{dd}.{fld}[{L}] {sg} V{n}.{fld}[{L}] * V{mm}.{fld}[{L}])")
+            lanes_op(nl, lambda L: f"({T})((uint64_t)V{dd}.{fld}[{L}] {sg} (uint64_t)V{n}.{fld}[{L}] * V{mm}.{fld}[{L}])")
             return True
         if rest == "_indexed":
             if base in ("FMUL", "MUL"):
@@ -992,7 +993,7 @@ class Emitter:
                 if base == "FMUL":
                     e = lambda L: f"rc_{p}mul(V{n}.{fld}[{L}], V{mm}.{fld}[{lane}])"
                 else:
-                    e = lambda L: f"({T})(V{n}.{fld}[{L}] * V{mm}.{fld}[{lane}])"
+                    e = lambda L: f"({T})((uint64_t)V{n}.{fld}[{L}] * V{mm}.{fld}[{lane}])"
                 if lanes == 1:
                     self.fw(o[0], e(0))
                 else:

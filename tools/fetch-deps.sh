@@ -36,6 +36,19 @@ for d in "${deps[@]}"; do
     dir=$root/vendor/$name
     [[ -d $dir/.git ]] || git clone -q "$url" "$dir"
     git -C "$dir" cat-file -e "$rev^{commit}" 2>/dev/null || git -C "$dir" fetch -q origin
+    # A moved pin: the console's patches (applied to the old revision's working tree) come off
+    # first, or the checkout refuses to overwrite them
+    if [[ $(git -C "$dir" rev-parse HEAD) != "$rev" ]]; then
+        patches=("$root"/ps5/patches/"$name"/*.patch)
+        for ((k = ${#patches[@]} - 1; k >= 0; k--)); do  # last applied, first off
+            patch=${patches[k]}
+            [[ -f $patch ]] || continue
+            if git -C "$dir" apply --reverse --check "$patch" 2>/dev/null; then
+                git -C "$dir" apply --reverse "$patch"
+                echo "  $name: took off ${patch##*/} (the pin moved)"
+            fi
+        done
+    fi
     git -C "$dir" checkout -q "$rev"
     git -C "$dir" submodule update -q --init --recursive
     # The console's changes (ps5/patches/<name>/, each kept behind __PROSPERO__): applied once.
