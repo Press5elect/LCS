@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -109,10 +110,17 @@ struct Attachment {
     bool any() const { return tex || rb; }
 };
 
+// Framebuffer versions from one counter: a new framebuffer made where a deleted one was never
+// matches the deleted one's open render pass
+inline std::uint32_t next_fb_version() {
+    static std::atomic<std::uint32_t> n{0};
+    return ++n;
+}
+
 struct Framebuffer {
     GLuint name = 0;
     Attachment color, depth, stencil;
-    std::uint32_t version = 1;  // changes with every attachment change
+    std::uint32_t version = next_fb_version();  // changes with every attachment change
 };
 
 struct Shader {
@@ -136,6 +144,7 @@ struct Program {
     std::vector<std::shared_ptr<Shader>> shaders;
     std::map<std::string, int> bound_attribs;
     bool linked = false, validated = false;
+    bool runnable = false;  // an executable from the last link that worked (GL keeps it through a failed relink)
     std::string log;
     glsl_vk::Program p;
     VkShaderModule vs = VK_NULL_HANDLE, fs = VK_NULL_HANDLE;

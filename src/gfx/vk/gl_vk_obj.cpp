@@ -179,7 +179,13 @@ bool pixel_format(GLenum internal, GLenum format, GLenum type, PixelFormat& o) {
         if (type == GL_UNSIGNED_BYTE) { o.vk = VK_FORMAT_B8G8R8A8_UNORM; return true; }
         return false;
     case GL_RGB:
-        if (type == GL_UNSIGNED_BYTE) { o.vk = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM; o.src_bytes = 3; o.convert = 1; return true; }
+        if (type == GL_UNSIGNED_BYTE) {
+            o.vk = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM; o.src_bytes = 3; o.convert = 1;
+            // alpha 1 when sampled, whatever a clear or a draw into it left there (an RGB texture has none)
+            o.swizzle = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
+                         VK_COMPONENT_SWIZZLE_ONE};
+            return true;
+        }
         if (type == GL_UNSIGNED_SHORT_5_6_5) { native16(VK_FORMAT_R5G6B5_UNORM_PACK16, 4); return true; }
         return false;
     case GL_LUMINANCE:
@@ -650,7 +656,7 @@ static void GL_APIENTRY vk_glDeleteTextures(GLsizei n, const GLuint* t) {
                     for (Attachment* a : {&(*fbp)->color, &(*fbp)->depth, &(*fbp)->stencil})
                         if (a->tex == tex) {
                             *a = Attachment{};
-                            ++(*fbp)->version;
+                            (*fbp)->version = next_fb_version();
                         }
         }
         g_shared.textures.map.erase(t[i]);
@@ -1059,7 +1065,7 @@ static void GL_APIENTRY vk_glDeleteRenderbuffers(GLsizei n, const GLuint* r) {
                     for (Attachment* a : {&(*fbp)->color, &(*fbp)->depth, &(*fbp)->stencil})
                         if (a->rb == rb) {
                             *a = Attachment{};
-                            ++(*fbp)->version;
+                            (*fbp)->version = next_fb_version();
                         }
         g_shared.renderbuffers.map.erase(r[i]);
     }
@@ -1130,7 +1136,7 @@ static void rb_storage(GLsizei samples, GLenum internal, GLsizei w, GLsizei h) {
     for (auto& [n, fb] : g_shared.framebuffers.map)
         if (fb)
             for (Attachment* a : {&fb->color, &fb->depth, &fb->stencil})
-                if (a->rb.get() == &rb) ++fb->version;
+                if (a->rb.get() == &rb) fb->version = next_fb_version();
 }
 
 static void GL_APIENTRY vk_glRenderbufferStorage(GLenum, GLenum internal, GLsizei w, GLsizei h) {
@@ -1217,7 +1223,7 @@ static void attach(GLenum target, GLenum point, const Attachment& a) {
     case GL_DEPTH_STENCIL_ATTACHMENT: fb->depth = fb->stencil = a; break;
     default: return set_error(GL_INVALID_ENUM);
     }
-    ++fb->version;
+    fb->version = next_fb_version();
 }
 
 static void fb_texture(GLenum target, GLenum point, GLenum textarget, GLuint tex, GLint level, GLsizei samples) {
@@ -1644,6 +1650,7 @@ static void GL_APIENTRY vk_glLinkProgram(GLuint prog) {
         for (int k = 0; k < attrib_slots(a.gl_type); ++k)
             if (a.location + k < kMaxAttribs) p.attrib_mask |= 1u << (a.location + k);
     p.linked = true;
+    p.runnable = true;
 }
 
 static void GL_APIENTRY vk_glValidateProgram(GLuint prog) {

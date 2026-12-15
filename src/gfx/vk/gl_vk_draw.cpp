@@ -564,7 +564,7 @@ void draw(GLenum mode, GLint first, GLsizei count, GLenum itype, const void* ind
     State& s = ctx().s;
     if (count <= 0 || instances <= 0) return;
     Program* p = s.program.get();
-    if (!p || !p->linked) return;
+    if (!p || !p->runnable) return;  // (a failed relink keeps drawing with what linked before)
     if (s.viewport[2] <= 0 || s.viewport[3] <= 0) return;
     if (!ensure_pass()) return;
     VkCommandBuffer cb = vkr::cmd();
@@ -1038,6 +1038,15 @@ static void GL_APIENTRY vk_glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, 
     int fw, fh;
     Image* img = read_color(fw, fh);
     if (!img) return set_error(GL_INVALID_OPERATION);
+    switch (img->format) {  // the formats read back below; float targets are not read as bytes (GL: an error)
+    case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB: case VK_FORMAT_B8G8R8A8_UNORM: case VK_FORMAT_R8_UNORM:
+    case VK_FORMAT_R8G8_UNORM: case VK_FORMAT_R5G6B5_UNORM_PACK16: case VK_FORMAT_R4G4B4A4_UNORM_PACK16:
+    case VK_FORMAT_R5G5B5A1_UNORM_PACK16:
+        break;
+    default:
+        to_layout(*img, img->rest);
+        return set_error(GL_INVALID_OPERATION);
+    }
     const int x0 = std::max(0, x), y0 = std::max(0, y), x1 = std::min(fw, x + w), y1 = std::min(fh, y + h);
     if (x1 <= x0 || y1 <= y0) {
         to_layout(*img, img->rest);
@@ -1077,6 +1086,18 @@ static void GL_APIENTRY vk_glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, 
             case VK_FORMAT_R5G6B5_UNORM_PACK16: {
                 unsigned v = src[0] | (src[1] << 8);
                 c[0] = std::uint8_t(((v >> 11) & 31) * 255 / 31); c[1] = std::uint8_t(((v >> 5) & 63) * 255 / 63); c[2] = std::uint8_t((v & 31) * 255 / 31);
+                break;
+            }
+            case VK_FORMAT_R4G4B4A4_UNORM_PACK16: {
+                const unsigned v = src[0] | (src[1] << 8);
+                c[0] = std::uint8_t(((v >> 12) & 15) * 17); c[1] = std::uint8_t(((v >> 8) & 15) * 17);
+                c[2] = std::uint8_t(((v >> 4) & 15) * 17); c[3] = std::uint8_t((v & 15) * 17);
+                break;
+            }
+            case VK_FORMAT_R5G5B5A1_UNORM_PACK16: {
+                const unsigned v = src[0] | (src[1] << 8);
+                c[0] = std::uint8_t(((v >> 11) & 31) * 255 / 31); c[1] = std::uint8_t(((v >> 6) & 31) * 255 / 31);
+                c[2] = std::uint8_t(((v >> 1) & 31) * 255 / 31); c[3] = std::uint8_t((v & 1) * 255);
                 break;
             }
             default: std::memcpy(c, src, 4); break;
