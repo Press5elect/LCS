@@ -75,6 +75,18 @@ boot log and waits: close it with the PS button.
 | Options | Start |
 | Touch pad (press) | Back |
 
+The controller can be set up in the game: Options > Controls has **Vibration** (Off, 50%, 100%;
+default Off until it has been tried on a console), **Swap sticks** (the left stick moves the camera,
+the right one walks and steers) and **Button Mapping**, a page with a row for each of Cross,
+Circle, Square, Triangle, L1, R1, L2, R2, L3 and R3: each does the job of the button chosen, or
+nothing. The D-pad, Options and the touch pad stay as they are (the menus and the settings panel
+need them), and the settings panel always reads the pad unmapped, so a mapping can be put back
+there. They are saved in `settings.txt` as `vibration`, `swap_sticks` and `map_cross`...`map_r3`
+and take effect at once. Vibration is the game's own: the phone versions still make the PS2's
+shakes (crashes, a car taking damage, explosions and gunfire within 70 units of the camera,
+passing trains) but did nothing with them; they now drive the DualSense's large motor, by the
+III engine's rules.
+
 Optional settings go in `/data/lcs/settings.txt`, one `key=value` a line. These four are on unless
 turned off there:
 
@@ -114,6 +126,7 @@ again once, at the first start of this version (the menu's own choices are kept 
 | `texture_filter=NAME` | RTE's filter: `edge-lanczos2` (default), `lanczos3`, `easu`, `easu-rcas`, `fsrcnn`, `esr` (Real-ESRGAN), `xbrz` (pixel art). |
 | `texture_memory=N` | The memory RTE may keep upscaled textures in, in MiB: `1024` (default), `2048`, `3072`, `4096`, or `0` (Auto: half of the free memory over 4 GiB, from 1 to 4 GiB). Past it, the least recently used are let go and remade when seen again. The boot log gives the console's free memory beside it (not yet tried on a console). |
 | `renderer=vulkan` | The game's OpenGL ES carried out by the title's own renderer on Vulkan 1.4 (RADV), with no GL driver in between, instead of Mesa's GL on Zink (default `zink`; also Options > Display > Enhancements > Renderer, from the next start). Not yet tried on a console; texture upscaling and glthread are not available with it yet. |
+| `rolling_fix=1` | The 60 fps car physics fix: a car or bike rolling with no gas is slowed by the game's rolling resistance as at 30 frames a second, whatever the frame rate. The game applies that brake once a frame with no time step (the PS2's 30 frames a second), so at 60 coasting vehicles slowed twice as fast. Scaled by the time step against a 30 fps frame's, only for shorter frames, as gta-stories-recompiled does for the PS2 game (default 0: the game's own; also Options > Game Settings, at once). Not yet tried on a console. |
 | `cheats=0` | No Cheats entry in the pause menu (by default it is there). |
 | `menu_settings=0` | These settings not in the game's own Options menu (by default they are there). See below. |
 | `thread_layout=0` | The console places the game's threads as it likes (by default the game's main thread has core 0 to itself and its other threads run elsewhere). See below. |
@@ -131,7 +144,8 @@ The same settings are also in the game's own Options menu (`menu_settings=0`, or
 font and with its sounds, as if the game had them: Options > Display has an Enhancements row,
 leading to a page with the graphics settings (SMAA, MSAA, 3D resolution, draw distance, texture
 filtering, texture upscaling and its filter, frame rate), and Options > Game Settings has the
-others (the cheats entry, this setting, glthread, the game thread's core, the performance log). Left and right (or Cross)
+others (the cheats entry, this setting, glthread, the game thread's core, the performance log), and Options > Controls has
+the controller's (above). Left and right (or Cross)
 change a row; a choice that takes effect at the next start says "(restart)". The choices are saved
 to `settings.txt` two seconds after the last change. The panel stays as it is. Both builds; any
 other version of the game keeps its menu as it is.

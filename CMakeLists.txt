@@ -75,6 +75,7 @@ set(LCS_HLE_SOURCES
   src/gfx/options_draw.cpp
   src/core/options.cpp
   src/core/menu_rows.cpp
+  src/core/controls.cpp
   src/hle/gl_fbstatus.cpp
   src/hle/openal.cpp
   src/game/app.cpp
@@ -130,6 +131,7 @@ set(LCS_IOS_SOURCES
   src/gfx/options_draw.cpp
   src/core/options.cpp
   src/core/menu_rows.cpp
+  src/core/controls.cpp
   src/hle/gl_fbstatus.cpp
   src/ios/openal64.cpp
   src/ios/mpg123_64.cpp

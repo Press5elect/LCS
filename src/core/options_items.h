@@ -3,6 +3,8 @@
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #pragma once
 
+#include "core/controls.h"
+#include "core/game_fixes.h"
 #include "core/options.h"
 
 #include <cstdlib>
@@ -73,6 +75,32 @@ inline std::vector<Item> standard_items(const std::map<std::string, std::string>
     add({"fps", "Frame rate", "Frames a second the game runs at (60: what it was made for).", rates,
          get("fps", std::to_string(live.default_fps).c_str()), true,
          [f = live.fps](const std::string& v) { if (f) f(std::atoi(v.c_str())); }});
+    // The controller (core/controls.h): applied at once, and from the start
+    auto live_add = [&](Item it) {
+        match(it);
+        bool known = false;
+        for (const auto& c : it.choices) known = known || c.value == it.value;
+        if (it.apply) it.apply(known ? it.value : it.choices.front().value);
+        items.push_back(std::move(it));
+    };
+    live_add({"vibration", "Vibration", "The game's shakes (crashes, explosions, gunfire, trains) on the DualSense's motors.",
+              {{"0", "Off"}, {"0.5", "50%"}, {"1", "100%"}}, get("vibration", "0"), true,
+              [](const std::string& v) { controls::set_vibration(std::strtof(v.c_str(), nullptr)); }});
+    live_add({"swap_sticks", "Swap sticks", "The left stick moves the camera, the right one walks and steers.", on_off,
+              get("swap_sticks", "0"), true, [](const std::string& v) { controls::set_swap_sticks(v != "0"); }});
+    for (int b = 0; b < controls::kButtons; ++b) {
+        std::vector<Choice> as;
+        for (int t = 0; t < controls::kButtons; ++t) as.push_back({controls::key_of(t), controls::name_of(t)});
+        as.push_back({"none", "Nothing"});
+        const std::string key = std::string("map_") + controls::key_of(b);
+        live_add({key, std::string(controls::name_of(b)) + " button",
+                  std::string("What ") + controls::name_of(b) + " does in the game: the job of the button chosen (or nothing).",
+                  as, get(key.c_str(), controls::key_of(b)), true,
+                  [b](const std::string& v) { controls::set_map(b, controls::button_of(v)); }});
+    }
+    live_add({"rolling_fix", "60 fps car physics fix", "Coasting cars and bikes slow down as at 30 fps whatever the frame rate (the game's brake had no time step).",
+              on_off, get("rolling_fix", "0"), true,
+              [](const std::string& v) { game_fixes::g_rolling_resistance = v != "0"; }});
     add({"cheats", "Cheats in the pause menu", "A Cheats entry after Resume, leading to the game's own cheats page.",
          on_off, get("cheats", "1"), false, {}});
     add({"menu_settings", "Settings in the game's menu", "These settings also in the game's Options menu: Display > Enhancements, and Game Settings.",

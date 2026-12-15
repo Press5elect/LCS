@@ -136,7 +136,7 @@ int main(int argc, char** argv) {
     ios::app::Config cfg;
     std::string data = "./lcs-ios-data";
     std::set<int> shot_at;
-    int frames = 600, shot_every = 0, msaa = 0, smaa = 0, sample_first = 0, sample_last = -1;
+    int frames = 600, shot_every = 0, msaa = 0, smaa = 0, sample_first = 0, sample_last = -1, test_shake = 0;
     std::string rte, renderer = "zink";  // --rte
     std::string sample_file;
     int pace_fps = 0;
@@ -152,6 +152,7 @@ int main(int argc, char** argv) {
         else if (a == "--ipa") ipa_file = next();
         else if (a == "--data") data = next();
         else if (a == "--frames") frames = std::atoi(next().c_str());
+        else if (a == "--test-shake") test_shake = std::atoi(next().c_str());  // at that frame: the game's StartShake reaches the pad
         else if (a == "--shot-every") shot_every = std::atoi(next().c_str());
         else if (a == "--shot-at") shot_at.insert(std::atoi(next().c_str()));
         else if (a == "--size") std::sscanf(next().c_str(), "%dx%d", &cfg.width, &cfg.height);
@@ -260,6 +261,7 @@ int main(int argc, char** argv) {
             std::this_thread::sleep_until(next_frame);
         }
         s_frame.store(f);
+        if (f == test_shake) LOGI("host: test shake: %s", ios::app::test_shake() ? "the game's two shakes reached the pad" : "FAILED");
         if (f == trace_first) { LOGI("host: trace on at frame %d", f); log::set_trace(true); }
         if (f == trace_last + 1) { log::set_trace(false); LOGI("host: trace off at frame %d", f); }
         if (!presses.empty()) {

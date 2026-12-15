@@ -15,6 +15,11 @@ namespace {
 
 constexpr const char* kPageKey = "LCSP00";
 constexpr const char* kPageName = "Enhancements";
+constexpr const char* kMapKey = "LCSP01";
+constexpr const char* kMapName = "Button Mapping";
+// The rows on Controls; the button rows (map_...) go on Button Mapping
+const char* const kControlRows[] = {"vibration", "swap_sticks"};
+bool is_map_row(const std::string& key) { return key.rfind("map_", 0) == 0; }
 // The rows on the Enhancements page; the others go on Game Settings
 const char* const kGraphics[] = {"smaa", "msaa", "render_scale", "draw_distance", "anisotropy",
                                  "texture_upscale", "texture_filter", "texture_memory", "fps", "renderer", "game"};
@@ -53,14 +58,17 @@ std::uint32_t insert_at(std::uint8_t* table, std::uint32_t sc) {
     return n;
 }
 
-// rows (options rows; -1: the Enhancements entry) into page sc before Restore Defaults
+// rows (options rows; -1: the Enhancements entry, -2: Button Mapping's) into page sc before Restore Defaults
 bool insert(std::uint8_t* table, std::uint32_t sc, const std::vector<int>& rows) {
     const std::uint32_t n = count(table, sc), at = insert_at(table, sc), k = std::uint32_t(rows.size());
     if (n + k >= kEntries) return false;
     std::memmove(entry(table, sc, at + k), entry(table, sc, at), (n - at) * kEntry);
     for (std::uint32_t r = 0; r < k; ++r) {
         if (rows[r] < 0) {
-            set(entry(table, sc, at + r), 2, kPageKey, kPage);  // 2: go to the target screen
+            if (rows[r] == -2)
+                set(entry(table, sc, at + r), 2, kMapKey, kMapPage);  // 2: go to the target screen
+            else
+                set(entry(table, sc, at + r), 2, kPageKey, kPage);
             continue;
         }
         char key[8] = {};
@@ -77,7 +85,7 @@ bool table_is_known(const std::uint8_t* t) {
         return std::strncmp(reinterpret_cast<const char*>(t + sc * kScreen), k, 8) == 0;
     };
     return key(kDisplay, "FEB_DIS") && key(kPage, "FEC_DBG") && key(kGameSettings[0], "GAMSET") &&
-           key(kGameSettings[1], "GAMSET") && key(41, "FET_OPT");
+           key(kGameSettings[1], "GAMSET") && key(41, "FET_OPT") && key(kControls, "FEB_CON") && key(kMapPage, "FEB_CON");
 }
 
 int remove_cloud_slots(std::uint8_t* table) {
@@ -99,16 +107,66 @@ int remove_cloud_slots(std::uint8_t* table) {
     return removed;
 }
 
+namespace {
+
+// Controls: its rows and the row leading to Button Mapping, which holds the button rows (ten: a page)
+int add_controls(std::uint8_t* table, const std::vector<int>& controls, std::vector<int> mapping) {
+    std::vector<int> rows = controls;
+    if (!mapping.empty()) rows.push_back(-2);
+    const std::uint32_t n = count(table, kControls), at = insert_at(table, kControls);
+    if (rows.empty()) return 0;
+    if (n == 0 || n - 1 + rows.size() > 10) {  // (Back is not drawn)
+        LOGW("menu: Controls has no room (%u rows: the touchscreen's still there?); the controller settings stay in the panel only", n);
+        return 0;
+    }
+    const std::uint8_t* back = entry(table, kControls, n - 1);
+    if (!has_key(back, "FEDS_TB")) {
+        LOGW("menu: Controls has no Back entry where expected; the controller settings stay in the panel only");
+        return 0;
+    }
+    int added = 0;
+    if (!mapping.empty()) {
+        if (mapping.size() > 10) mapping.resize(10);
+        std::uint8_t back_entry[kEntry];
+        std::memcpy(back_entry, back, kEntry);
+        std::uint8_t* page = screen(table, kMapPage);
+        std::memcpy(page, screen(table, kControls), kHeader);
+        std::memset(page, 0, 8);
+        std::strncpy(reinterpret_cast<char*>(page), kMapKey, 8);
+        const std::int32_t parent = std::int32_t(kControls), parent_row = std::int32_t(at + rows.size() - 1);
+        std::memcpy(page + 12, &parent, 4);
+        std::memcpy(page + 16, &parent, 4);
+        std::memcpy(page + 20, &parent_row, 4);
+        std::memcpy(page + 24, &parent_row, 4);
+        std::memset(page + kHeader, 0, kScreen - kHeader);
+        for (std::uint32_t r = 0; r < mapping.size(); ++r) {
+            char key[8] = {};
+            std::snprintf(key, sizeof key, "LCSS%02d", mapping[r]);
+            set(entry(table, kMapPage, r), kSettingsAction + std::uint32_t(mapping[r]), key, kMapPage);
+        }
+        std::memcpy(entry(table, kMapPage, std::uint32_t(mapping.size())), back_entry, kEntry);
+        added += int(mapping.size());
+    }
+    if (!insert(table, kControls, rows)) return added;
+    added += int(controls.size());
+    LOGI("menu: Options > Controls: %zu rows and %s (%zu rows)", controls.size(), kMapName, mapping.size());
+    return added;
+}
+
+}  // namespace
+
 int add_pages(std::uint8_t* table) {
     if (!table_is_known(table)) {
         LOGW("menu: the menu table is not the one this title knows; the settings stay in the panel only");
         return 0;
     }
-    std::vector<int> graphics, other;
+    std::vector<int> graphics, other, controls, mapping;
     for (int r = 0; r < options::count() && r < 100; ++r) {
-        bool g = false;
+        bool g = false, c = false;
         for (const char* k : kGraphics) g = g || options::key(r) == k;
-        (g ? graphics : other).push_back(r);
+        for (const char* k : kControlRows) c = c || options::key(r) == k;
+        if (is_map_row(options::key(r))) mapping.push_back(r);
+        else (g ? graphics : c ? controls : other).push_back(r);
     }
     // Enhancements: Display's header, with Display as its parent and the row that leads to it
     // as the parent's row; its own rows, then Back (Display's last entry)
@@ -163,6 +221,7 @@ int add_pages(std::uint8_t* table) {
         }
         added += int(rows.size());
     }
+    added += add_controls(table, controls, mapping);
     LOGI("menu: the settings in the game's menu: Options > Display > %s (%zu rows), Options > Game Settings (%zu rows)",
          kPageName, graphics.size(), other.size());
     return added;
@@ -172,6 +231,10 @@ bool text_of_key(const char* key, std::string& text) {
     if (!key || std::strncmp(key, "LCS", 3) != 0) return false;
     if (std::strncmp(key, kPageKey, 8) == 0) {
         text = kPageName;
+        return true;
+    }
+    if (std::strncmp(key, kMapKey, 8) == 0) {
+        text = kMapName;
         return true;
     }
     if (key[3] != 'S' || key[4] < '0' || key[4] > '9' || key[5] < '0' || key[5] > '9' || key[6]) return false;

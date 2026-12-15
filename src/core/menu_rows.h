@@ -13,9 +13,13 @@
 // - Game Settings (screens 68 and 70, the pause menu's and the main menu's): the other rows
 //   (Cheats, these pages themselves, GL on its own thread, the performance log), before Restore
 //   Defaults.
+// - Controls (screen 4, once the touchscreen's rows are out): Vibration and Swap sticks, and a row
+//   leading to Button Mapping, a page of its own: screen 39, one of the PC version's key-binding
+//   pages that no menu leads to (their texts are empty in the phone versions), made Controls'
+//   with Controls as its parent, as Enhancements is made Display's.
 // Each row is an entry of a new action (kSettingsAction + the row of core/options, past the game's
-// last action, 147) and a GXT key of the title's (LCSS00, LCSS01... for rows, LCSP00 for the
-// page); the frontend's code is pointed at the title for those (game/app.cpp, ios/app_ios.cpp).
+// last action, 147) and a GXT key of the title's (LCSS00, LCSS01... for rows, LCSP00 and LCSP01 for
+// the pages); the frontend's code is pointed at the title for those (game/app.cpp, ios/app_ios.cpp).
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #pragma once
 
@@ -28,6 +32,7 @@ constexpr std::uint32_t kSettingsAction = 200;
 constexpr std::uint32_t kScreens = 72, kScreen = 0x8cc, kHeader = 0x34, kEntry = 20;
 constexpr std::uint32_t kEntries = (kScreen - kHeader) / kEntry;
 constexpr std::uint32_t kDisplay = 6, kPage = 40, kGameSettings[2] = {68, 70};
+constexpr std::uint32_t kControls = 4, kMapPage = 39;
 
 // Whether the table (host address of aScreens) is the one these pages are made for
 bool table_is_known(const std::uint8_t* table);

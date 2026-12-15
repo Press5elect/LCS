@@ -53,7 +53,7 @@ int main(int argc, char** argv) {
     app::Config cfg;
     std::string data = "./lcs-data";
     std::set<int> shot_at;
-    int frames = 600, shot_every = 0, msaa = 0, smaa = 0;
+    int frames = 600, shot_every = 0, msaa = 0, smaa = 0, test_shake = 0;
     std::string rte, renderer = "zink";  // --rte
     bool glthread = false;  // --glthread: Mesa's glthread (the ps5gl build)
     bool profile = false;   // --profile: a line a thread every 600 frames (cpu::report_profile)
@@ -68,6 +68,7 @@ int main(int argc, char** argv) {
         else if (a == "--obb") cfg.obb_dir = next();
         else if (a == "--data") data = next();
         else if (a == "--frames") frames = std::atoi(next().c_str());
+        else if (a == "--test-shake") test_shake = std::atoi(next().c_str());  // at that frame: the game's StartShake reaches the pad
         else if (a == "--shot-every") shot_every = std::atoi(next().c_str());
         else if (a == "--shot-at") shot_at.insert(std::atoi(next().c_str()));
         else if (a == "--size") std::sscanf(next().c_str(), "%dx%d", &cfg.width, &cfg.height);
@@ -179,6 +180,7 @@ int main(int argc, char** argv) {
         for (const Press& p : presses)
             if (f >= p.frame && f < p.frame + p.length) pad.buttons |= 1u << p.button;
         s_frame.store(f);
+        if (f == test_shake) LOGI("host: test shake: %s", app::test_shake() ? "the game's two shakes reached the pad" : "FAILED");
         app::set_pad(pad);
         app::frame(ms > 100.f ? 100.f : ms);
         // The picture is read before it is presented: after a swap a swapchain's next image holds

@@ -37,6 +37,7 @@
 #include "gfx/rte_zink.h"
 #include "core/options.h"
 #include "core/options_items.h"
+#include "pad_map.h"
 #include "ios/recomp/runtime.h"
 #include "gfx/smaa.h"
 #include "hle/gl_msaa.h"
@@ -156,7 +157,7 @@ ios::gamecontroller::Pad through_options(const pad& p) {
     ios::gamecontroller::Pad g;
     g.connected = true;
     switch (options::update(b)) {
-    case options::Pass::All: return to_game(p);
+    case options::Pass::All: return to_game(pad_map::apply(p));  // the player's mapping; the panel reads the pad as it is
     case options::Pass::OptionsOnly: g.menu = true; return g;
     case options::Pass::None: break;
     }
@@ -372,6 +373,11 @@ int lcs_ios_main(const std::string& game_dir, const std::string& note) {
         pad_poll(&p);
         s_frame.store(f);
         ios::gamecontroller::set_pad(through_options(p));
+        {
+            static auto s_last = game_t0;
+            pad_map::rumble(std::chrono::duration<float, std::milli>(game_t0 - s_last).count());
+            s_last = game_t0;
+        }
         ios::app::frame();
         slow.game_done();
         const double cpu1 = frame_probe::thread_cpu_ms();

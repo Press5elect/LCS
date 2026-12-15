@@ -4,6 +4,8 @@
 
 #include "core/log.h"
 #include "core/memory.h"
+#include "core/controls.h"
+#include "core/game_fixes.h"
 #include "core/menu_rows.h"
 #include "core/options.h"
 #include "ios/cpu64.h"
@@ -224,6 +226,95 @@ void quit_from_menu(const macho::Image& game) {
 // the title's render scale: 1 is the screen's full resolution, 2 supersamples. The code is
 // checked first: any other version keeps the game's own resolution.
 float g_render_scale = 1.0f;
+
+// Vibration: the game still makes the PS2's shakes through CPad::StartShake, StartShake_Distance
+// and StartShake_Train (as the Android version's symbols name them; the same three functions, one
+// after the other, and the same callers: 12, 5 and 1), which are a bare ret each here. Each is
+// pointed at a thunk with the III engine's body (core/controls). The camera's position is
+// TheCamera's matrix's (+0x30), read as CTrain::ProcessControl reads it (file 0x1002ee4e0).
+// StopShaking has no body to find here: a shake ends when its time is up.
+gaddr g_camera = 0;
+u64 g_shake_fn = 0, g_get_pad_fn = 0;  // the PC hosts' check
+
+bool camera_at(float& x, float& y, float& z) {
+    x = y = z = 0;
+    if (!g_camera) return false;
+    x = mem::read<float>(g_camera + 0x30);
+    y = mem::read<float>(g_camera + 0x34);
+    z = mem::read<float>(g_camera + 0x38);
+    return true;
+}
+
+void use_dualsense_vibration(const macho::Image& game) {
+    auto at = [&](u64 file) { return static_cast<u32*>(mem::g2h(gaddr(game.to_guest(file)))); };
+    constexpr u32 kRet = 0xD65F03C0u;
+    constexpr u64 kShake = 0x1001b53f4ull, kShakeAt = 0x1001b53f8ull, kShakeTrain = 0x1001b53fcull;
+    // GetPad just before them (adrp; add; mov w9, #0xe0; smaddl; ret), and the camera's read
+    const u32* get_pad = at(0x1001b53c0ull);
+    const u32* train = at(0x1002ee4e0ull);
+    const bool ok = get_pad[2] == 0x52801c09u && get_pad[3] == 0x9b292000u && get_pad[4] == kRet && *at(kShake) == kRet &&
+                    *at(kShakeAt) == kRet && *at(kShakeTrain) == kRet && train[0] == 0xb0001d88u && train[1] == 0x910f4108u &&
+                    train[2] == 0x2d460901u;
+    if (!ok) {
+        LOGW("app: vibration: the shake functions are not what this version has; no vibration");
+        return;
+    }
+    g_camera = gaddr(game.to_guest(0x10069f3d0ull));
+    g_shake_fn = game.to_guest(kShake);
+    g_get_pad_fn = game.to_guest(0x1001b53c0ull);
+    // b thunk (svc; ret): the functions are one instruction each, so the thunk returns for them
+    auto branch = [&](u64 file, gaddr thunk) {
+        const gaddr from = gaddr(game.to_guest(file));
+        const s64 off = s64(thunk) - s64(from);
+        if (off < -(s64(1) << 27) || off >= (s64(1) << 27)) return false;
+        *at(file) = 0x14000000u | (u32(off >> 2) & 0x03FFFFFFu);
+        return true;
+    };
+    bool done = branch(kShake, hle::thunk_for_fn("lcs_start_shake", [](Cpu64& c) {
+        controls::shake(s16(c.x(1) & 0xFFFF), int(c.x(2) & 0xFF));
+    }));
+    done = done && branch(kShakeAt, hle::thunk_for_fn("lcs_start_shake_distance", [](Cpu64& c) {
+        float x, y, z;
+        if (camera_at(x, y, z)) controls::shake_at(s16(c.x(1) & 0xFFFF), int(c.x(2) & 0xFF), x - c.s(0), y - c.s(1), z - c.s(2));
+    }));
+    done = done && branch(kShakeTrain, hle::thunk_for_fn("lcs_start_shake_train", [](Cpu64& c) {
+        float x, y, z;
+        if (camera_at(x, y, z)) controls::shake_train(x - c.s(0), y - c.s(1));
+    }));
+    if (done)
+        LOGI("app: vibration: the game's shakes reach the DualSense");
+    else
+        LOGW("app: vibration: a shake function is out of a branch's reach of the thunks; vibration may be partial");
+}
+
+// Rolling resistance at any frame rate (core/game_fixes.h): CVehicle::ProcessWheel's and
+// ProcessBikeWheel's brakes for a rolling wheel all end in one fdiv (friction / mass) before the
+// compare with the grip: cars fdiv s8, s8, s0 (file 0x1002f04f4), bikes fdiv s9, s9, s0
+// (0x1002f0b2c). Each becomes an svc to a thunk that divides and scales by the time step
+// (CTimer::ms_fTimeStep, file 0x1006af8cc, which ProcessWheel multiplies the grip by at
+// 0x1002eff58); execution goes on with the compare.
+gaddr g_time_step = 0;
+
+void fix_rolling_resistance(const macho::Image& game) {
+    auto at = [&](u64 file) { return static_cast<u32*>(mem::g2h(gaddr(game.to_guest(file)))); };
+    constexpr u64 kCars = 0x1002f04f4ull, kBikes = 0x1002f0b2cull;
+    const u32* grip = at(0x1002eff58ull);
+    const bool ok = *at(kCars) == 0x1e201908u && *at(kBikes) == 0x1e201929u && grip[0] == 0x90001e09u &&
+                    grip[1] == 0x91233129u && grip[2] == 0xbd400124u;
+    if (!ok) {
+        LOGW("app: rolling resistance fix: ProcessWheel is not what this version has; the game's own stays");
+        return;
+    }
+    g_time_step = gaddr(game.to_guest(0x1006af8ccull));
+    auto svc = [](gaddr thunk) { return 0xD4000001u | (u32((thunk - layout::kThunkBase) / 8) << 5); };
+    *at(kCars) = svc(hle::thunk_for_fn("lcs_wheel_brake", [](Cpu64& c) {
+        c.set_s(8, c.s(8) / c.s(0) * game_fixes::rolling_resistance_scale(mem::read<float>(g_time_step)));
+    }));
+    *at(kBikes) = svc(hle::thunk_for_fn("lcs_bike_brake", [](Cpu64& c) {
+        c.set_s(9, c.s(9) / c.s(0) * game_fixes::rolling_resistance_scale(mem::read<float>(g_time_step)));
+    }));
+    LOGI("app: rolling resistance fix in place for cars and bikes (the setting rolling_fix turns it on)");
+}
 
 void use_render_scale(const macho::Image& game, float scale) {
     struct Fn { u64 at; u32 expect[4]; };
@@ -551,6 +642,8 @@ bool boot(const Config& cfg) {
     if (const int n = menu_rows::remove_cloud_slots(static_cast<u8*>(mem::g2h(gaddr(game.to_guest(0x10039800cull))))))
         LOGI("app: %d cloud-save rows taken out of Load, Delete and Save Game", n);
     if (cfg.settings_in_menu) patch_settings_menu(game);
+    use_dualsense_vibration(game);
+    fix_rolling_resistance(game);
     g_detail = gaddr(game.to_guest(0x100397390ull));
     if (cfg.skip_tap_to_continue) {
         g_tap_flag = gaddr(game.to_guest(0x10061715aull));
@@ -629,6 +722,27 @@ void frame() {
 }
 
 // The pages, once the settings are read (options::init)
+bool test_shake() {
+    if (!g_camera || !g_shake_fn) return false;
+    const unsigned before = controls::shakes();
+    Cpu64& c = Cpu64::current();
+    const u64 pad = c.call(g_get_pad_fn, {0});
+    c.call(g_shake_fn, {pad, 300, 150});
+    float x, y, z;
+    camera_at(x, y, z);
+    // floats in s0-s2: the low halves of d0-d2
+    auto as_s = [](float f) {
+        u32 b;
+        std::memcpy(&b, &f, 4);
+        const u64 w = b;
+        double d;
+        std::memcpy(&d, &w, 8);
+        return d;
+    };
+    c.call(g_shake_fn + 4, {pad, 240, 128}, {as_s(x), as_s(y), as_s(z)});
+    return controls::shakes() == before + 2;
+}
+
 void add_settings_rows() {
     static bool done = false;
     if (!g_menu_patched || done) return;

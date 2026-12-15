@@ -245,19 +245,34 @@ void build(const options::View& v, float scale, float w, float h) {
         foot.push_back({l, grey});
     // Many rows (both games found, recompiled code): the rows shrink so the footer (the controls and
     // RTE's attribution) stays on the screen
+    // More rows than fit even then (the controller's): the panel shows a window of them that follows
+    // the chosen row, and says which rows it shows
     const float fixed = title + 18 * s + line * float(foot.size()) + 24 * s;
-    if (!v.rows.empty() && fixed + row * float(v.rows.size()) > H - 20 * s)
+    size_t first = 0, shown = v.rows.size();
+    if (!v.rows.empty() && fixed + row * float(v.rows.size()) > H - 20 * s) {
         row = std::max(38 * s, (H - 20 * s - fixed) / float(v.rows.size()));
+        const size_t fit = std::max<size_t>(1, size_t((H - 20 * s - fixed) / row));
+        if (fit < v.rows.size()) {
+            shown = fit;
+            const size_t sel = size_t(std::max(0, v.selected));
+            first = sel >= fit / 2 ? std::min(sel - fit / 2, v.rows.size() - fit) : 0;
+        }
+    }
     const float fs = std::min(34 * s, row - 12 * s);  // the rows' text
-    const float ph = fixed + row * float(v.rows.size());
+    const float ph = fixed + row * float(shown);
     const float py = std::max(10 * s, (H - ph) / 2);
     box(0, 0, W, H, shade);
     box(px, py, px + pw, py + ph, panel);
     text("Settings", px + 40 * s, py + 26 * s, 46 * s, white);
     const std::string brand = "PS5_GTALCS by Press5elect";
     text(brand, px + pw - 40 * s - text_width(brand, small), py + 40 * s, small, grey);
+    if (shown < v.rows.size()) {
+        const std::string where = "Rows " + std::to_string(first + 1) + "-" + std::to_string(first + shown) + " of " +
+                                  std::to_string(v.rows.size());
+        text(where, px + 300 * s, py + 40 * s, small, grey);
+    }
     float y = py + title;
-    for (size_t i = 0; i < v.rows.size(); ++i) {
+    for (size_t i = first; i < first + shown; ++i) {
         const auto& r = v.rows[i];
         if (int(i) == v.selected) box(px + 16 * s, y, px + pw - 16 * s, y + row, chosen);
         const float ty = y + (row - fs) / 2 - 4 * s;

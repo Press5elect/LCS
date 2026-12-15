@@ -2,8 +2,10 @@
 // Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 #include "game/app.h"
 
+#include "core/controls.h"
 #include "core/cpu.h"
 #include "core/elf.h"
+#include "core/game_fixes.h"
 #include "core/log.h"
 #include "core/memory.h"
 #include "core/menu_rows.h"
@@ -393,6 +395,107 @@ void go_offline() {
     remove_online_menu_entries();
 }
 
+// ---- Vibration -----------------------------------------------------------------------------------
+// The game still makes the PS2's shakes (crashes, a car's damage, explosions, gunfire, trains,
+// weather) through CPad::StartShake, StartShake_Distance, StartShake_Train and StopShaking, but
+// those are empty in the phone version (a vibration library of the phone's played its effects).
+// They are given the III engine's bodies (core/controls), which reach the DualSense; the camera's
+// position is TheCamera's matrix's (+0x30, as CTrain::ProcessControl reads it).
+gaddr g_camera = 0;
+
+bool camera_at(float& x, float& y, float& z) {
+    x = y = z = 0;
+    if (!g_camera) return false;
+    x = mem::read<float>(g_camera + 0x30);
+    y = mem::read<float>(g_camera + 0x34);
+    z = mem::read<float>(g_camera + 0x38);
+    return true;
+}
+
+float float_arg(Cpu& c, int i) {
+    const u32 bits = c.arg(i);
+    float v;
+    std::memcpy(&v, &bits, 4);
+    return v;
+}
+
+void use_dualsense_vibration() {
+    g_camera = g_game->find("TheCamera");
+    int n = 0;
+    n += g_game->hook("_ZN4CPad10StartShakeEsh", [](Cpu& c) { controls::shake(s16(c.arg(1) & 0xFFFF), int(c.arg(2) & 0xFF)); });
+    n += g_game->hook("_ZN4CPad19StartShake_DistanceEshfff", [](Cpu& c) {
+        float x, y, z;
+        if (camera_at(x, y, z))
+            controls::shake_at(s16(c.arg(1) & 0xFFFF), int(c.arg(2) & 0xFF), x - float_arg(c, 3), y - float_arg(c, 4),
+                               z - float_arg(c, 5));
+    });
+    n += g_game->hook("_ZN4CPad16StartShake_TrainEff", [](Cpu& c) {
+        float x, y, z;
+        if (camera_at(x, y, z)) controls::shake_train(x - float_arg(c, 1), y - float_arg(c, 2));
+    });
+    n += g_game->hook("_ZN4CPad11StopShakingEs", [](Cpu&) { controls::stop_shaking(); });
+    if (n == 4 && g_camera)
+        LOGI("app: vibration: the game's shakes reach the DualSense");
+    else
+        LOGW("app: vibration: %d of 4 shake functions found, camera %s", n, g_camera ? "found" : "not found");
+}
+
+// ---- Rolling resistance at any frame rate (core/game_fixes.h) --------------------------------------
+// CVehicle::ProcessWheel's four brakes for a wheel rolling with no gas each load fWheelFriction
+// (times 1, 0.1, 0.6 or 0.2) into s20 or s21, call tHandlingData::GetMass, and divide. Each of those
+// calls is pointed at a thunk that scales the friction by the time step first; the fifth GetMass call
+// (the 500 kg test) stays.
+gaddr g_get_mass = 0, g_time_step = 0;
+
+void scaled_friction(Cpu& c, int sreg) {
+    if (g_time_step) {
+        const float k = game_fixes::rolling_resistance_scale(mem::read<float>(g_time_step));
+        if (k != 1.0f) {
+            float f;
+            std::memcpy(&f, &c.ext(sreg), 4);
+            f *= k;
+            std::memcpy(&c.ext(sreg), &f, 4);
+        }
+    }
+    c.ret(u32(c.call(g_get_mass, {c.r(0)})));
+}
+
+void fix_rolling_resistance() {
+    const gaddr wheel = g_game->find("_ZN8CVehicle12ProcessWheelER7CVectorS1_S1_S1_ifffcPfP11tWheelStatet");
+    g_get_mass = g_game->find("_ZNK13tHandlingData7GetMassEv");
+    g_time_step = g_game->find("_ZN6CTimer12ms_fTimeStepE");
+    if (!wheel || !g_get_mass || !g_time_step || (wheel & 1)) {
+        LOGW("app: rolling resistance fix: ProcessWheel, GetMass or the time step not found; the game's own stays");
+        return;
+    }
+    struct Site { u32 at; const char* name; HleFn fn; };
+    static const Site kSites[] = {
+        {0x4b8, "lcs_wheel_brake_1", [](Cpu& c) { scaled_friction(c, 20); }},  // fWheelFriction / mass
+        {0x748, "lcs_wheel_brake_2", [](Cpu& c) { scaled_friction(c, 20); }},  // 0.1x (under 500 kg)
+        {0x790, "lcs_wheel_brake_3", [](Cpu& c) { scaled_friction(c, 21); }},  // 0.6x / (mass + 200)
+        {0x7bc, "lcs_wheel_brake_4", [](Cpu& c) { scaled_friction(c, 20); }},  // 0.2x (model 169)
+    };
+    // ProcessBikeWheel: the same brakes (fWheelFriction / mass, 0.1x, 0.6x / (mass + 200)) in s21, s21, s22
+    const gaddr bike = g_game->find("_ZN8CVehicle16ProcessBikeWheelER7CVectorS1_S1_S1_iffffcPfP11tWheelState17eBikeWheelSpecialt");
+    static const Site kBikeSites[] = {
+        {0x310, "lcs_bike_brake_1", [](Cpu& c) { scaled_friction(c, 21); }},
+        {0x6c8, "lcs_bike_brake_2", [](Cpu& c) { scaled_friction(c, 21); }},
+        {0x6f8, "lcs_bike_brake_3", [](Cpu& c) { scaled_friction(c, 22); }},
+    };
+    for (const Site& s : kSites)
+        if (!bl_to(wheel + s.at, g_get_mass)) {
+            LOGW("app: rolling resistance fix: ProcessWheel is not what this version has; the game's own stays");
+            return;
+        }
+    bool bikes = bike && !(bike & 1);
+    for (const Site& s : kBikeSites) bikes = bikes && bl_to(bike + s.at, g_get_mass);
+    for (const Site& s : kSites) write_bl(wheel + s.at, hle::thunk_for_fn(s.name, s.fn));
+    if (bikes)
+        for (const Site& s : kBikeSites) write_bl(bike + s.at, hle::thunk_for_fn(s.name, s.fn));
+    LOGI("app: rolling resistance fix in place for cars%s (the setting rolling_fix turns it on)",
+         bikes ? " and bikes" : ", not bikes (ProcessBikeWheel not as expected)");
+}
+
 // ---- Detail --------------------------------------------------------------------------------------
 // The Android game picks its detail from the phone it runs on. The activity passes the CPU's top
 // clock to setDeviceInfo, and SetDevicePerfIndex turns it into a device class (over 2.5 GHz
@@ -501,6 +604,8 @@ bool boot(const Config& cfg) {
             LOGI("app: %d cloud-save rows taken out of Load, Delete and Save Game", n);
     if (cfg.settings_in_menu) patch_settings_menu();
     use_dualsense_glyphs();
+    use_dualsense_vibration();
+    fix_rolling_resistance();
     use_console_detail(cfg);
     if (cfg.skip_tap_to_continue) {
         g_tap_flag = g_game->find("renderedTapToContinue");
@@ -585,6 +690,23 @@ void frame(float ms) {
     }
 }
 void set_draw_distance(float d) { g_force_draw_distance = d; }
+
+bool test_shake() {
+    const gaddr shake = g_game->find("_ZN4CPad10StartShakeEsh"), at = g_game->find("_ZN4CPad19StartShake_DistanceEshfff"),
+                pad = g_game->find("_ZN4CPad6GetPadEi");
+    if (!shake || !at || !pad) return false;
+    const unsigned before = controls::shakes();
+    const u32 p = u32(Cpu::current().call(pad, {0}));
+    Cpu::current().call(shake, {p, 300, 150});
+    float x, y, z;
+    camera_at(x, y, z);
+    u32 bx, by, bz;
+    std::memcpy(&bx, &x, 4);
+    std::memcpy(&by, &y, 4);
+    std::memcpy(&bz, &z, 4);
+    Cpu::current().call(at, {p, 240, 128, bx, by, bz});
+    return controls::shakes() == before + 2;
+}
 
 void add_settings_rows() {
     static bool done = false;

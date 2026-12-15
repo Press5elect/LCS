@@ -57,6 +57,9 @@ void set_draw_distance(float d);  // the pad's state for the next frame (changes
 // The settings panel's rows (core/options) as pages of the game's menu, with settings_in_menu;
 // after options::init
 void add_settings_rows();
+// PC hosts' check: calls the game's own CPad::StartShake(pad 0, 300 ms, 150) and StartShake_Distance
+// at the camera; true when both reached core/controls
+bool test_shake();
 void pause();
 void resume();
 

@@ -37,6 +37,7 @@
 #include "core/gfx.h"
 #include "core/options.h"
 #include "core/options_items.h"
+#include "pad_map.h"
 #include "gfx/smaa.h"
 #include "hle/gl_msaa.h"
 #include "core/log.h"
@@ -155,7 +156,7 @@ app::Pad through_options(const pad& p) {
     b.cross = p.held & PAD_CROSS;
     b.circle = p.held & PAD_CIRCLE;
     switch (options::update(b)) {
-    case options::Pass::All: return to_game(p);
+    case options::Pass::All: return to_game(pad_map::apply(p));  // the player's mapping; the panel reads the pad as it is
     case options::Pass::OptionsOnly: {
         app::Pad g;
         g.buttons = 1u << app::kStart;
@@ -339,6 +340,7 @@ int lcs_android_main(const std::string& game_dir, const std::string& note) {
         pad_poll(&p);
         s_frame.store(f);
         app::set_pad(through_options(p));
+        pad_map::rumble(ms);
         app::frame(ms > 100.f ? 100.f : ms);
         slow.game_done();
         gfx::present();
