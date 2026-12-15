@@ -103,6 +103,8 @@ void set_profiling(bool on);  // the import profile (report_profile); off: impor
 // last act): its Jits, guest stack and errno word, its processor ids back to the free list. Never
 // for the main thread, nor from inside guest code.
 void release_thread();
+// The calling thread's id and name, set under the lock the thread reports read them under
+void set_identity(u32 thread_id, const std::string& name);
 }  // namespace cpu
 
 }  // namespace lcs

@@ -233,9 +233,8 @@ HLE(pthread_create) {
 #if defined(__PROSPERO__)
         ps5_fp_ieee();  // a console thread starts flushing denormals; Android's do not
 #endif
+        cpu::set_identity(tid, "t" + std::to_string(tid));
         Cpu& cpu = Cpu::current();
-        cpu.thread_id = tid;
-        cpu.name = "t" + std::to_string(tid);
         const u32 result = cpu.run_thread(start, arg, stack);
         LOGI("thread: %u ended", tid);
         // Its guest code has ended: the guest CPU (Jits, stack, errno word) is released
@@ -319,7 +318,16 @@ HLE(pthread_mutex_init) {
     const gaddr attr = A(c, 1);
     const u32 t = attr ? (mem::read<u32>(attr) & 0xF) : kNormal;
     const u32 type = t <= kErrorCheck ? t : kNormal;
-    g_mutexes.reinit(A(c, 0), [type](Mutex& mx, u32) { mx.type.store(type); });
+    g_mutexes.reinit(A(c, 0), [type](Mutex& mx, u32) {  // a new life: unlocked, whatever the last one left
+        {
+            std::lock_guard lk(mx.m);
+            mx.held = false;
+            mx.owner = std::thread::id();
+            mx.depth = 0;
+        }
+        mx.cv.notify_all();
+        mx.type.store(type);
+    });
     c.ret(0);
 }
 HLE(pthread_mutex_destroy) { c.ret(0); }  // the host object is kept: cheap, and safe on reuse

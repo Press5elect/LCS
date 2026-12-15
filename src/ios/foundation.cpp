@@ -15,6 +15,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <unordered_map>
 #include <thread>
 
 namespace lcs::ios::foundation {
@@ -198,9 +199,9 @@ id make_timer(double interval, id target, SEL s, id info, bool repeats, id block
     st.due = Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(st.interval));
     return t;
 }
-void schedule(id t) {
+void schedule(id t) {  // once: addTimer:forMode: after scheduledTimer... must not make it fire twice
     std::lock_guard lk(g_timer_lock);
-    g_timers.push_back(t);
+    if (std::find(g_timers.begin(), g_timers.end(), t) == g_timers.end()) g_timers.push_back(t);
 }
 void fire(id t) {
     Timer& st = ensure_state<Timer>(t);
@@ -507,7 +508,19 @@ void init() {
     method(s, "UTF8String", [](Cpu64& c) {
         id o = c.g(0);
         if (mem::read<u32>(o + 8) != kStrFlags16) return c.ret(mem::read<u64>(o + 16));
-        c.ret(mem::data_strdup(string_of(o)));
+        // From the heap, kept per string and made again only when its text changed: the data area
+        // (selectors, classes) never fills up with copies
+        static std::mutex lk;
+        static std::unordered_map<id, std::pair<std::string, gaddr>> made;
+        const std::string v = string_of(o);
+        std::lock_guard g(lk);
+        auto& [text, p] = made[o];
+        if (!p || text != v) {
+            p = mem::heap_alloc(u32(v.size() + 1));
+            if (p) std::memcpy(mem::ptr<char>(p), v.c_str(), v.size() + 1);
+            text = v;
+        }
+        c.ret(p);
     });
     method(s, "cStringUsingEncoding:", [](Cpu64& c) { c.ret(send(c.g(0), "UTF8String")); });
     method(s, "fileSystemRepresentation", [](Cpu64& c) { c.ret(send(c.g(0), "UTF8String")); });
@@ -1107,8 +1120,9 @@ void init() {
 
     // NSThread
     Class* th = get_class("NSThread");
-    class_method(th, "isMainThread", [](Cpu64& c) { c.ret(Cpu64::current().name == "main"); });
-    method(th, "isMainThread", [](Cpu64& c) { c.ret(Cpu64::current().name == "main"); });
+    // the main thread by its id (a name set with pthread_setname_np does not change it)
+    class_method(th, "isMainThread", [](Cpu64& c) { c.ret(Cpu64::current().thread_id == 1); });
+    method(th, "isMainThread", [](Cpu64& c) { c.ret(Cpu64::current().thread_id == 1); });
     class_method(th, "currentThread", [](Cpu64& c) { c.ret(alloc(get_class("NSThread"))); });
     class_method(th, "mainThread", [](Cpu64& c) { c.ret(alloc(get_class("NSThread"))); });
     class_method(th, "sleepForTimeInterval:", [](Cpu64& c) {

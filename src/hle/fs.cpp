@@ -49,7 +49,7 @@ std::string host_path(const char* guest) {
     std::string h = fs::to_host(guest);
     if (h.empty()) {
         LOGW("fs: no mount for %s", guest ? guest : "(null)");
-        return "/nonexistent-guest-path";
+        return "/nonexistent-guest-path/unmounted";  // inside a folder that is not there: ENOENT, never a shared file
     }
     return h;
 }

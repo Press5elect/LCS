@@ -329,8 +329,12 @@ gaddr heap_block(gaddr p, bool take) {
     return b;
 }
 
-HLE(_malloc) { c.ret(mem::heap_alloc(u32(c.x(0)))); }
-HLE(_calloc) { c.ret(mem::heap_calloc(u32(c.x(0)), u32(c.x(1)))); }
+HLE(_malloc) { c.ret(c.x(0) >> 32 ? 0 : mem::heap_alloc(u32(c.x(0)))); }  // over 4 GiB: NULL, never a small block
+HLE(_calloc) {
+    const u64 n = c.x(0), size = c.x(1);
+    if (n >> 32 || size >> 32 || n * size >> 32) return c.ret(0);
+    c.ret(mem::heap_calloc(u32(n), u32(size)));
+}
 HLE(_realloc) {
     gaddr p = c.g(0);
     gaddr b = heap_block(p, false);
@@ -435,7 +439,12 @@ HLE(_strstr) {
     const char* r = std::strstr(c.str(0), c.str(1));
     c.ret(r ? mem::h2g(r) : 0);
 }
-HLE(_strdup) { c.ret(mem::data_strdup(c.str(0))); }
+HLE(_strdup) {  // from the heap, as Darwin's: free, realloc and malloc_size work on it
+    const std::string v = c.str(0);
+    const gaddr p = mem::heap_alloc(u32(v.size() + 1));
+    if (p) std::memcpy(mem::ptr<char>(p), v.c_str(), v.size() + 1);
+    c.ret(p);
+}
 HLE(_strtok) {
     thread_local gaddr t_next = 0;
     gaddr s = c.g(0) ? c.g(0) : t_next;
@@ -692,8 +701,15 @@ HLE(_sysctlbyname) {
     gaddr out = c.g(1), lenp = c.g(2);
     if (n == "hw.machine" || n == "hw.model") {
         const char* v = "iPhone15,2";
-        if (out) std::strcpy(mem::ptr<char>(out), v);
-        if (lenp) mem::write<u64>(lenp, std::strlen(v) + 1);
+        const u64 need = std::strlen(v) + 1;
+        if (out) {  // Darwin: ENOMEM when the buffer is too small, nothing written past it
+            if (!lenp || mem::read<u64>(lenp) < need) {
+                cpu64::set_guest_errno(12);  // ENOMEM
+                return c.ret(u64(-1));
+            }
+            std::memcpy(mem::ptr<char>(out), v, need);
+        }
+        if (lenp) mem::write<u64>(lenp, need);
         return c.ret(0);
     }
     c.ret(u64(-1));
@@ -1008,6 +1024,7 @@ HLE(_pthread_cond_broadcast) {
 HLE(_pthread_attr_init) {
     std::unique_lock lk(g_sync_lock);
     g_attr_stack[c.g(0)] = 512 * 1024;
+    g_attr_detached.erase(c.g(0));  // joinable, whatever an earlier attr at this address said
     c.ret(0);
 }
 HLE(_pthread_attr_destroy) { c.ret(0); }

@@ -537,6 +537,13 @@ void set_guest_errno(u32 value) {
     mem::write<u32>(c.errno_addr, value);
 }
 
+void set_identity(u32 thread_id, const std::string& name) {
+    Cpu& c = Cpu::current();  // first: it takes g_all_lock itself when it makes the thread's Cpu
+    std::lock_guard lk(g_all_lock);  // report_threads reads them under it
+    c.thread_id = thread_id;
+    c.name = name;
+}
+
 void release_thread() {
     Cpu* c = t_cpu;
     if (!c || c->thread_id == 1 || c->depth() >= 0) return;  // the main thread, or still in guest code

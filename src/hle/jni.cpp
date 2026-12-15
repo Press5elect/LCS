@@ -77,8 +77,11 @@ void release(jhandle h) {
         return;
     }
     if (o->kind == Obj::Array && o->data) mem::heap_free(o->data);
+    const std::vector<jhandle> elems = std::move(o->objs);
     *o = Obj{};
     g_free.push_back((h - kHandleBase) / 4);
+    for (jhandle e : elems)  // an object array holds a reference to each of its elements
+        if (e) release(e);
 }
 
 // ---- methods and fields -------------------------------------------------------------------------
@@ -312,7 +315,12 @@ J(NewObjectArray) {
     Obj o;
     o.kind = Obj::Array;
     o.cls = class_name(A(c, 2));
-    o.objs.assign(A(c, 1), A(c, 3));
+    std::lock_guard lk(g_lock);
+    const jhandle init = A(c, 3) ? add_ref(A(c, 3)) : 0;  // the array's own reference to each element
+    if (init)
+        for (u32 i = 1; i < A(c, 1); ++i) add_ref(init);
+    if (init && !A(c, 1)) release(init);
+    o.objs.assign(A(c, 1), init);
     o.len = A(c, 1);
     c.ret(add(o));
 }
@@ -325,9 +333,15 @@ J(GetObjectArrayElement) {  // a new local reference to the element, as JNI hand
     }
     c.ret(e ? add_ref(e) : 0);
 }
-J(SetObjectArrayElement) {
+J(SetObjectArrayElement) {  // the array keeps its own reference: the game's DeleteLocalRef does not free it
+    std::lock_guard lk(g_lock);
     Obj* o = get(A(c, 1));
-    if (o && A(c, 2) < o->objs.size()) o->objs[A(c, 2)] = A(c, 3);
+    if (!o || A(c, 2) >= o->objs.size()) return;
+    const jhandle e = A(c, 3) ? add_ref(A(c, 3)) : 0;
+    o = get(A(c, 1));  // (add_ref does not grow the table, but stay safe)
+    const jhandle old = o->objs[A(c, 2)];
+    o->objs[A(c, 2)] = e;
+    if (old) release(old);
 }
 template <u32 Size> void new_array(Cpu& c) {
     Obj o;

@@ -114,9 +114,14 @@ int add_pages(std::uint8_t* table) {
     // as the parent's row; its own rows, then Back (Display's last entry)
     const std::uint32_t enh_row = insert_at(table, kDisplay);
     const std::uint32_t display_rows = count(table, kDisplay);
-    if (graphics.size() > 10 || display_rows - 1 + 1 > 10) {  // (Back is not drawn)
-        LOGW("menu: the Enhancements rows do not fit; the settings stay in the panel only");
+    if (display_rows - 1 + 1 > 10) {  // (Back is not drawn)
+        LOGW("menu: Display has no room for Enhancements; the settings stay in the panel only");
         return 0;
+    }
+    // More than a page holds (both games found: the Game row): the last ones go to Game Settings
+    while (graphics.size() > 10) {
+        other.insert(other.begin(), graphics.back());
+        graphics.pop_back();
     }
     std::uint8_t* page = screen(table, kPage);
     const std::uint8_t* back = entry(table, kDisplay, display_rows - 1);
@@ -144,11 +149,19 @@ int add_pages(std::uint8_t* table) {
     insert(table, kDisplay, {-1});
     int added = int(graphics.size());
     for (std::uint32_t sc : kGameSettings) {
-        if (count(table, sc) - 1 + other.size() > 10 || !insert(table, sc, other)) {  // (Back is not drawn)
+        // As many as the screen holds (Back is not drawn); any after them stay in the panel only
+        const std::uint32_t used = count(table, sc) - 1;
+        std::vector<int> rows = other;
+        if (used >= 10) rows.clear();
+        else if (used + rows.size() > 10) rows.resize(10 - used);
+        if (rows.size() < other.size())
+            LOGW("menu: Game Settings (screen %u) holds %zu of the %zu rows; the others stay in the panel only", sc,
+                 rows.size(), other.size());
+        if (rows.empty() || !insert(table, sc, rows)) {
             LOGW("menu: Game Settings (screen %u) has no room; its rows stay in the panel only", sc);
             continue;
         }
-        added += int(other.size());
+        added += int(rows.size());
     }
     LOGI("menu: the settings in the game's menu: Options > Display > %s (%zu rows), Options > Game Settings (%zu rows)",
          kPageName, graphics.size(), other.size());

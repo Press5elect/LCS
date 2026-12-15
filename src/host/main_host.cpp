@@ -128,11 +128,15 @@ int main(int argc, char** argv) {
             char line[256];
             while (std::fgets(line, sizeof line, f)) {
                 std::string l(line);
+                l = l.substr(0, l.find('#'));  // a comment, as options::save keeps them after a value
                 const auto eq = l.find('=');
-                if (eq == std::string::npos || l[0] == '#') continue;
-                std::string v = l.substr(eq + 1);
-                while (!v.empty() && (v.back() == '\n' || v.back() == '\r' || v.back() == ' ')) v.pop_back();
-                settings[l.substr(0, eq)] = v;
+                if (eq == std::string::npos) continue;
+                auto trim = [](std::string v) {
+                    v.erase(0, v.find_first_not_of(" \t\r\n"));
+                    v.erase(v.find_last_not_of(" \t\r\n") + 1);
+                    return v;
+                };
+                settings[trim(l.substr(0, eq))] = trim(l.substr(eq + 1));
             }
             std::fclose(f);
         }
