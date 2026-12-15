@@ -401,6 +401,10 @@ class Emitter:
         tgt = self.name(i.ops[0])
         targets = self.jump_table(idx, tgt)
         v = self.rd(i.ops[0])
+        if targets is None and self.table_shaped(idx, tgt):
+            # a jump table whose entries were not found: the jump would land inside this function,
+            # which the recompiled code cannot do (it stopped there, vm 0x100245b5c): Dynarmic runs it
+            raise Unsupported("BR (jump table not resolved)")
         if targets is None:
             self.emit(self.SYNC_OUT)
             self.emit(f"rc_tail(c, {v}, {self.guest(self.fn.start)}, {self.guest(self.fn.end)});")
@@ -415,6 +419,13 @@ class Emitter:
         self.emit(self.SYNC_OUT)
         self.emit(f"rc_tail(c, {v}, {self.guest(self.fn.start)}, {self.guest(self.fn.end)});")
         self.emit("return;")
+
+    def table_shaped(self, idx, tgt):
+        # the target computed as base + entry << n, close before the BR
+        for x in reversed(self.fn.insns[max(0, idx - 16):idx]):
+            if x.ops and x.ops[0][0] == "r" and R.get(x.ops[0][1]) == tgt:
+                return x.op in ("ADDXrs", "ADDXrx", "ADDXrx64")
+        return False
 
     def jump_table(self, idx, tgt):
         ins = self.fn.insns
@@ -440,10 +451,11 @@ class Emitter:
             return None
         base = adr.addr + adr.ops[1][1]
         # the table's address may be set up before a loop: the last writes of treg in the function
-        # before the BR (the switch compares the computed target itself, so a wrong guess can only
-        # leave a target out, never send one to the wrong place)
+        # before the load (treg may be reused between the load and the BR: vm 0x100245b54 copies
+        # into it). The switch compares the computed target itself, so a wrong guess can only
+        # leave a target out, never send one to the wrong place.
         addt = adrp = None
-        for x in reversed(ins[:idx]):
+        for x in reversed(ins[:lo + k2]):
             if not x.ops or x.ops[0][0] != "r" or R.get(x.ops[0][1]) != treg:
                 continue
             if addt is None:
