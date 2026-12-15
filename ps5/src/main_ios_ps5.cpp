@@ -334,8 +334,10 @@ int lcs_ios_main(const std::string& game_dir, const std::string& note) {
         live.fps = [](int n) { s_fps.store(n); };
         live.default_fps = -1;
         live.both_games = lcs_both_games;
+        live.game = "ios";
         live.recomp = ios::recomp::built_in();
         options::init(data + "/settings.txt", options::standard_items(settings, live));
+        if (lcs_both_games) options::mirror("game", "/data/lcs/settings.txt");  // the other version's file too
         ios::app::add_settings_rows();
     }
     if (thread_layout) {

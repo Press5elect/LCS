@@ -313,7 +313,9 @@ int lcs_android_main(const std::string& game_dir, const std::string& note) {
         live.fps = [](int n) { s_fps.store(n); };
         live.default_fps = 60;
         live.both_games = lcs_both_games;
+        live.game = "android";
         options::init(data + "/settings.txt", options::standard_items(settings, live));
+        if (lcs_both_games) options::mirror("game", "/data/lcs-ios/settings.txt");  // the other version's file too
         app::add_settings_rows();
     }
     if (thread_layout) {

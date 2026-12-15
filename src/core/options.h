@@ -35,6 +35,9 @@ struct Item {
 // The settings file and the rows, once at start. An item whose value is none of its choices'
 // shows its first choice; the file keeps its own value until that row is changed.
 void init(const std::string& settings_path, std::vector<Item> items);
+// key also written to another settings file whenever settings.txt is saved (the Game row: both
+// versions' files hold the same choice, so the title's pick at start agrees with what was set)
+void mirror(const std::string& key, const std::string& path);
 
 // The pad, as the panel needs it
 struct Buttons {

@@ -135,7 +135,11 @@ printf '==> %s: %s (eboot.bin %s bytes)\n' "$title_id" "$app" "$(stat -c %s "$ap
 # BUILD.txt: what this eboot.bin was built from
 {
     echo "PS5_GTALCS $title_id, built $(date -u +%Y-%m-%dT%H:%MZ)"
-    echo "source: $(git -C "$root" rev-parse HEAD)$([[ -n $(git -C "$root" status --porcelain --untracked-files=no) ]] && echo " with uncommitted changes")"
+    if head=$(git -C "$root" rev-parse HEAD 2>/dev/null) && changes=$(git -C "$root" status --porcelain --untracked-files=no 2>/dev/null); then
+        echo "source: $head$([[ -n $changes ]] && echo " with uncommitted changes")"
+    else
+        echo "source: unknown (git could not read the checkout)"
+    fi
     echo "payload SDK: $(cat "$sdk/.ps5-sdk-revision" 2>/dev/null || echo unknown)"
     echo "PS5_Vulkan: $(git -C "$vulkan" rev-parse HEAD)"
     sed -n 's/^\(revision\|patches\|sdk\): /mesa \1: /p' "$mesa/PROVENANCE.txt" 2>/dev/null

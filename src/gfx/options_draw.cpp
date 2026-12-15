@@ -230,7 +230,8 @@ void build(const options::View& v, float scale, float w, float h) {
     const Color shade{0, 0, 0, 0.72f}, panel{0.06f, 0.07f, 0.09f, 1.0f}, chosen{0.16f, 0.36f, 0.78f, 1.0f},
         white{1, 1, 1, 1}, grey{0.78f, 0.80f, 0.84f, 1}, amber{1.0f, 0.75f, 0.25f, 1};
     const float s = scale;
-    const float pw = 1240 * s, row = 54 * s, title = 88 * s, small = 26 * s, line = 36 * s;
+    const float pw = 1240 * s, title = 88 * s, small = 26 * s, line = 36 * s;
+    float row = 54 * s;
     const float W = w, H = h;  // (16:9: 1920 * s by 1080 * s)
     const float px = (W - pw) / 2, inner = pw - 80 * s;
     std::vector<std::pair<std::string, Color>> foot;
@@ -242,7 +243,13 @@ void build(const options::View& v, float scale, float w, float h) {
     // RTE's attribution terms (its NOTICE): the title's legal notices and this panel name it
     for (const auto& l : wrap("Texture upscaling: RTE by Press5elect, with parts from OGBox by Press5elect", inner, small))
         foot.push_back({l, grey});
-    const float ph = title + row * float(v.rows.size()) + 18 * s + line * float(foot.size()) + 24 * s;
+    // Many rows (both games found, recompiled code): the rows shrink so the footer (the controls and
+    // RTE's attribution) stays on the screen
+    const float fixed = title + 18 * s + line * float(foot.size()) + 24 * s;
+    if (!v.rows.empty() && fixed + row * float(v.rows.size()) > H - 20 * s)
+        row = std::max(38 * s, (H - 20 * s - fixed) / float(v.rows.size()));
+    const float fs = std::min(34 * s, row - 12 * s);  // the rows' text
+    const float ph = fixed + row * float(v.rows.size());
     const float py = std::max(10 * s, (H - ph) / 2);
     box(0, 0, W, H, shade);
     box(px, py, px + pw, py + ph, panel);
@@ -253,11 +260,11 @@ void build(const options::View& v, float scale, float w, float h) {
     for (size_t i = 0; i < v.rows.size(); ++i) {
         const auto& r = v.rows[i];
         if (int(i) == v.selected) box(px + 16 * s, y, px + pw - 16 * s, y + row, chosen);
-        const float ty = y + (row - 34 * s) / 2 - 4 * s;
-        text(r.label, px + 40 * s, ty, 34 * s, white);
+        const float ty = y + (row - fs) / 2 - 4 * s;
+        text(r.label, px + 40 * s, ty, fs, white);
         const std::string val = (r.can_left ? "<  " : "   ") + r.value + (r.can_right ? "  >" : "   ");
-        const float vx = px + pw - 40 * s - text_width(val, 34 * s);
-        text(val, vx, ty, 34 * s, r.pending ? amber : white);
+        const float vx = px + pw - 40 * s - text_width(val, fs);
+        text(val, vx, ty, fs, r.pending ? amber : white);
         y += row;
     }
     y += 18 * s;

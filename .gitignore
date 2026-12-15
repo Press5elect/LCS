@@ -6,6 +6,14 @@
 *.apk
 *.obb
 *.so
+*.ipa
+*.IPA
+Payload/
+*.app/
+# recomp64's output (the game's code as C) and decode.py's cache: never in the repository
+recomp_*.c
+/tools/recomp64/out*/
+*.pickle
 *.png
 *.wav
 *.log

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <sys/stat.h>
 #include <mutex>
 #include <sstream>
 
@@ -19,6 +20,7 @@ struct State {
     std::string path;
     std::vector<Item> items;
     std::vector<std::string> at_start;  // each item's value when the title started
+    std::vector<std::pair<std::string, std::string>> mirrors;  // (key, another settings file): mirror()
     std::vector<int> index;             // each item's chosen choice
     bool open = false, dirty = false, wait_release = false;
     std::chrono::steady_clock::time_point changed_at;  // the last change, for save_if_changed
@@ -40,6 +42,45 @@ std::string trim(std::string v) {
     return v;
 }
 
+// One key of another settings file set to value (its line rewritten, or added), the file written only
+// when that changes it; its folder is made if it is missing.
+void write_key(const std::string& path, const std::string& key, const std::string& value) {
+    std::vector<std::string> lines;
+    {
+        std::ifstream in(path);
+        for (std::string line; std::getline(in, line);) lines.push_back(line);
+    }
+    bool found = false, changed = false;
+    for (auto& line : lines) {
+        const auto hash = line.find('#');
+        const std::string body = line.substr(0, hash);
+        const auto eq = body.find('=');
+        if (eq == std::string::npos || trim(body.substr(0, eq)) != key) continue;
+        found = true;
+        if (trim(body.substr(eq + 1)) == value) continue;
+        line = key + "=" + value + (hash == std::string::npos ? "" : "  " + line.substr(hash));
+        changed = true;
+    }
+    if (!found) {
+        lines.push_back(key + "=" + value);
+        changed = true;
+    }
+    if (!changed) return;
+    const auto slash = path.rfind('/');
+    if (slash != std::string::npos && slash > 0) ::mkdir(path.substr(0, slash).c_str(), 0777);
+    const std::string tmp = path + ".new";
+    {
+        std::ofstream out(tmp, std::ios::trunc);
+        for (const auto& l : lines) out << l << '\n';
+        if (!out) {
+            LOGW("options: %s could not be written", tmp.c_str());
+            return;
+        }
+    }
+    if (std::rename(tmp.c_str(), path.c_str()) != 0) LOGW("options: %s could not be replaced", path.c_str());
+    else LOGI("options: %s=%s also saved to %s", key.c_str(), value.c_str(), path.c_str());
+}
+
 // settings.txt with the changed keys: their lines rewritten (comments after them kept), the others
 // as they were, missing keys added at the end
 void save() {
@@ -57,10 +98,11 @@ void save() {
         const std::string key = trim(body.substr(0, eq));
         for (size_t i = 0; i < g.items.size(); ++i) {
             if (g.items[i].key != key || g.index[i] < 0) continue;
-            if (g.items[i].value == g.at_start[i]) continue;  // not changed here: the line stays as it was
-            const std::string comment = hash == std::string::npos ? "" : "  " + line.substr(hash);
-            line = key + "=" + g.items[i].choices[size_t(g.index[i])].value + comment;
             written[i] = true;
+            const std::string& value = g.items[i].choices[size_t(g.index[i])].value;
+            if (trim(body.substr(eq + 1)) == value) continue;  // already this value: the line stays as it was
+            const std::string comment = hash == std::string::npos ? "" : "  " + line.substr(hash);
+            line = key + "=" + value + comment;
         }
     }
     for (size_t i = 0; i < g.items.size(); ++i) {
@@ -82,6 +124,10 @@ void save() {
         return;
     }
     LOGI("options: settings saved to %s", g.path.c_str());
+    for (const auto& [key, path] : g.mirrors)
+        for (size_t i = 0; i < g.items.size(); ++i)
+            if (g.items[i].key == key && g.index[i] >= 0)
+                write_key(path, key, g.items[i].choices[size_t(g.index[i])].value);
 }
 
 void change(int dir) {
@@ -120,6 +166,11 @@ void init(const std::string& settings_path, std::vector<Item> items) {
         g.at_start.push_back(it.value);
         g.index.push_back(find_choice(it, it.value));
     }
+}
+
+void mirror(const std::string& key, const std::string& path) {
+    std::lock_guard lk(g_lock);
+    g.mirrors.emplace_back(key, path);
 }
 
 Pass update(const Buttons& b) {
