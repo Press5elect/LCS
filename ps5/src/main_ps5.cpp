@@ -1,8 +1,9 @@
-// PS5_GTALCS - the console title: finds the player's APK and OBB files, starts the game on
-// OpenGL ES through Zink and RADV (ps5gl), and feeds it the pad every frame.
+// PS5_GTALCS - the Android game in the console title (main_title.cpp picks it): finds the player's
+// APK and OBB files, starts the game on OpenGL ES through Zink and RADV (ps5gl) or the title's own
+// renderer on Vulkan 1.4, and feeds it the pad every frame.
 //
 // The player's files go in one folder, the first of these that has an APK:
-//   /data/lcs/  /mnt/usb0/lcs/  /mnt/usb1/lcs/  /mnt/ext0/lcs/
+//   the title's game/ folder  /data/lcs/  /mnt/usb0/lcs/  /mnt/usb1/lcs/  /mnt/ext0/lcs/
 // holding the game's APK (any *.apk) and its two OBB files (main.*.obb, patch.*.obb). The game's
 // own files and saves are kept in /data/lcs/files and /data/lcs/saves, the boot log is
 // /data/lcs/boot.log.
@@ -63,8 +64,10 @@
 #include <map>
 #include <string>
 #include <thread>
+#include <vector>
 
 extern "C" void catchReturnFromMain(int status);
+extern bool lcs_both_games;  // main_title.cpp
 
 using namespace lcs;
 
@@ -180,13 +183,12 @@ std::map<std::string, std::string> read_settings(const std::string& path) {
 
 }  // namespace
 
-int main() {
-    platform_init("LCS");
-    ps5_fp_ieee();
-
-    const char* roots[] = {"/data/lcs", "/mnt/usb0/lcs", "/mnt/usb1/lcs", "/mnt/ext0/lcs"};
+// game_dir: the title's game/ folder (main_title.cpp), looked in first; note: why this game was picked
+int lcs_android_main(const std::string& game_dir, const std::string& note) {
+    std::vector<std::string> roots = {"/data/lcs", "/mnt/usb0/lcs", "/mnt/usb1/lcs", "/mnt/ext0/lcs"};
+    if (!game_dir.empty()) roots.insert(roots.begin(), game_dir);
     std::string folder, apk;
-    for (const char* r : roots) {
+    for (const std::string& r : roots) {
         apk = find_apk(r);
         if (!apk.empty()) {
             folder = r;
@@ -198,9 +200,11 @@ int main() {
     mkdir((data + "/files").c_str(), 0777);
     mkdir((data + "/saves").c_str(), 0777);
     log::open((data + "/boot.log").c_str());
-    LOGI("PS5_GTALCS %s: OpenGL ES on Zink on RADV", LCS_VERSION);
+    LOGI("PS5_GTALCS %s: the Android game on Dynarmic A32", LCS_VERSION);
+    if (!note.empty()) LOGI("title: %s", note.c_str());
     if (apk.empty())
-        stay("no APK found: put the game's APK and its two OBB files in /data/lcs/ (or lcs/ on a USB drive)");
+        stay("no APK found: put the game's APK and its two OBB files in the title's game/ folder or /data/lcs/ "
+             "(or lcs/ on a USB drive)");
     LOGI("files: %s (APK %s, %d OBB files)", folder.c_str(), apk.c_str(), count_obbs(folder));
     if (count_obbs(folder) < 2) LOGW("files: expected main.*.obb and patch.*.obb beside the APK");
 
@@ -297,6 +301,7 @@ int main() {
         live.anisotropy = [](int a) { gl::set_anisotropy(a); };
         live.fps = [](int n) { s_fps.store(n); };
         live.default_fps = 60;
+        live.both_games = lcs_both_games;
         options::init(data + "/settings.txt", options::standard_items(settings, live));
         app::add_settings_rows();
     }

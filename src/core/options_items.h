@@ -20,6 +20,7 @@ struct Live {
     std::function<void(int)> fps;
     int default_fps = 60;  // the iOS title: -1, the rate the game asks for
     bool recomp = false;   // the build carries the game's code recompiled (iOS, private builds)
+    bool both_games = false;  // the console title found both the iOS and the Android game: the Game row
 };
 
 // settings: settings.txt as read at start
@@ -75,6 +76,9 @@ inline std::vector<Item> standard_items(const std::map<std::string, std::string>
          on_off, get("cheats", "1"), false, {}});
     add({"menu_settings", "Settings in the game's menu", "These settings also in the game's Options menu: Display > Enhancements, and Game Settings.",
          on_off, get("menu_settings", "1"), false, {}});
+    if (live.both_games)
+        add({"game", "Game", "Which version of the game the title starts when it has both (from the next start).",
+             {{"ios", "iOS"}, {"android", "Android"}}, get("game", "ios"), false, {}});
     add({"renderer", "Renderer", "How the game's OpenGL ES is drawn: Mesa's GL on Zink, or the title's own on Vulkan 1.4 (testing).",
          {{"zink", "Zink"}, {"vulkan", "Vulkan 1.4"}}, get("renderer", "zink"), false, {}});
     add({"glthread", "GL on its own thread", "Mesa's glthread: the game's GL calls run beside the game.", on_off,

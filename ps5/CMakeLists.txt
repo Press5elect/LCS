@@ -60,11 +60,15 @@ target_include_directories(libmpg123 INTERFACE $<BUILD_INTERFACE:${VENDOR}/mpg12
 include(${ROOT}/cmake/rte.cmake)
 lcs_add_rte("${LCS_MESA}/include")
 
-# ---- the title -------------------------------------------------------------------------------------
+# ---- the title (PPSA99253): both versions of the game in one eboot; main_title.cpp starts the one
+# whose files it finds (the Android game on Dynarmic's A32 frontend, the iOS game on its A64 one) ----
 add_executable(eboot
   ${ROOT}/src/core/log.cpp
   ${ROOT}/src/core/memory.cpp
   ${ROOT}/src/core/cpu.cpp
+  ${ROOT}/src/core/options.cpp
+  ${ROOT}/src/core/menu_rows.cpp
+  ${ROOT}/src/core/status_screen.cpp
   ${ROOT}/src/core/elf.cpp
   ${ROOT}/src/hle/fs.cpp
   ${ROOT}/src/hle/apk.cpp
@@ -77,39 +81,9 @@ add_executable(eboot
   ${ROOT}/src/hle/etc1.cpp
   ${ROOT}/src/hle/gles.cpp
   ${ROOT}/src/hle/gl_msaa.cpp
-  ${ROOT}/src/gfx/smaa.cpp
-  ${ROOT}/src/gfx/options_draw.cpp
-  ${ROOT}/src/core/options.cpp
-  ${ROOT}/src/core/menu_rows.cpp
   ${ROOT}/src/hle/gl_fbstatus.cpp
   ${ROOT}/src/hle/openal.cpp
   ${ROOT}/src/game/app.cpp
-  ${ROOT}/src/gfx/gfx_ps5gl.cpp
-  ${ROOT}/src/gfx/rte_zink.cpp
-  src/main_ps5.cpp
-  src/audio_ps5.cpp
-  src/platform.c
-  src/ps5_clock.c
-  src/thread_layout.c
-  src/libc_gaps.c
-)
-target_include_directories(eboot PRIVATE ${ROOT}/src src ${LCS_MESA}/include ${PS5_PAYLOAD_SDK}/target/include)
-target_compile_definitions(eboot PRIVATE AL_LIBTYPE_STATIC "LCS_VERSION=\"${LCS_VERSION}\"")
-target_link_libraries(eboot PRIVATE dynarmic miniz OpenAL::OpenAL lcs_rte)
-include(${ROOT}/cmake/vkr.cmake)
-lcs_add_vkr(eboot "${LCS_MESA}/include")
-
-# The link is the console's: tools/link-title.sh gets the objects and every static library CMake
-# resolved, and links them with RADV and ps5gl into the signed eboot.bin of a title folder.
-set(CMAKE_CXX_LINK_EXECUTABLE
-    "bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/link-title.sh <TARGET> ${PS5_VULKAN_DIR} ${PS5_PAYLOAD_SDK} ${LCS_MESA} <OBJECTS> <LINK_LIBRARIES>")
-set_target_properties(eboot PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/link-title.sh)
-
-# ---- the iOS build: a second title (sce_sys-ios/, PPSA99253), the iOS app on Dynarmic's A64 frontend ----
-add_executable(eboot_ios
-  ${ROOT}/src/core/log.cpp
-  ${ROOT}/src/core/memory.cpp
-  ${ROOT}/src/core/cpu.cpp
   ${ROOT}/src/ios/cpu64.cpp
   ${ROOT}/src/ios/native_fns.cpp
   ${ROOT}/src/ios/macho.cpp
@@ -121,21 +95,17 @@ add_executable(eboot_ios
   ${ROOT}/src/ios/iostream.cpp
   ${ROOT}/src/ios/gles64.cpp
   ${ROOT}/src/ios/pvrtc.cpp
-  ${ROOT}/src/hle/gl_msaa.cpp
-  ${ROOT}/src/gfx/smaa.cpp
-  ${ROOT}/src/gfx/options_draw.cpp
-  ${ROOT}/src/core/options.cpp
-  ${ROOT}/src/core/menu_rows.cpp
-  ${ROOT}/src/hle/gl_fbstatus.cpp
   ${ROOT}/src/ios/openal64.cpp
   ${ROOT}/src/ios/mpg123_64.cpp
   ${ROOT}/src/ios/gamecontroller.cpp
-  ${ROOT}/src/hle/etc1.cpp
   ${ROOT}/src/ios/app_ios.cpp
   ${ROOT}/src/ios/ipa.cpp
-  ${ROOT}/src/core/status_screen.cpp
+  ${ROOT}/src/gfx/smaa.cpp
+  ${ROOT}/src/gfx/options_draw.cpp
   ${ROOT}/src/gfx/gfx_ps5gl.cpp
   ${ROOT}/src/gfx/rte_zink.cpp
+  src/main_title.cpp
+  src/main_ps5.cpp
   src/main_ios_ps5.cpp
   src/audio_ps5.cpp
   src/platform.c
@@ -143,14 +113,20 @@ add_executable(eboot_ios
   src/thread_layout.c
   src/libc_gaps.c
 )
-target_include_directories(eboot_ios PRIVATE ${ROOT}/src src ${LCS_MESA}/include ${PS5_PAYLOAD_SDK}/target/include)
-target_compile_definitions(eboot_ios PRIVATE AL_LIBTYPE_STATIC "LCS_VERSION=\"${LCS_VERSION}\"")
-target_link_libraries(eboot_ios PRIVATE dynarmic miniz OpenAL::OpenAL libmpg123 lcs_rte)
-lcs_add_vkr(eboot_ios "${LCS_MESA}/include")
+target_include_directories(eboot PRIVATE ${ROOT}/src src ${LCS_MESA}/include ${PS5_PAYLOAD_SDK}/target/include)
+target_compile_definitions(eboot PRIVATE AL_LIBTYPE_STATIC "LCS_VERSION=\"${LCS_VERSION}\"")
+target_link_libraries(eboot PRIVATE dynarmic miniz OpenAL::OpenAL libmpg123 lcs_rte)
+include(${ROOT}/cmake/vkr.cmake)
+lcs_add_vkr(eboot "${LCS_MESA}/include")
 include(${ROOT}/cmake/recomp.cmake)
-lcs_add_recomp(eboot_ios ${ROOT})
-set_target_properties(eboot_ios PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/link-title.sh)
+lcs_add_recomp(eboot ${ROOT})
+
+# The link is the console's: tools/link-title.sh gets the objects and every static library CMake
+# resolved, and links them with RADV and ps5gl into the signed eboot.bin of the title folder.
+set(CMAKE_CXX_LINK_EXECUTABLE
+    "bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/link-title.sh <TARGET> ${PS5_VULKAN_DIR} ${PS5_PAYLOAD_SDK} ${LCS_MESA} <OBJECTS> <LINK_LIBRARIES>")
+set_target_properties(eboot PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/link-title.sh)
 
 # One title link at a time: PS5_Vulkan's recipe writes its maps into its own build folder.
 set_property(GLOBAL APPEND PROPERTY JOB_POOLS title_link=1)
-set_target_properties(eboot eboot_ios PROPERTIES JOB_POOL_LINK title_link)
+set_target_properties(eboot PROPERTIES JOB_POOL_LINK title_link)

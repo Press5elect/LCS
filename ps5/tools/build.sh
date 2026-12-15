@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PS5_GTALCS - build the titles into dist/PPSA99252/ (Android) and dist/PPSA99253/ (iOS).
+# PS5_GTALCS - build the title (both versions of the game in one eboot) into dist/PPSA99253/.
 #
 #   ps5/tools/build.sh
 #
@@ -47,4 +47,4 @@ if [[ ! -f $build/build.ninja ]]; then
 else
     cmake "$build" -DLCS_VERSION="$version" > /dev/null
 fi
-"$ninja" -C "$build" eboot eboot_ios
+"$ninja" -C "$build" eboot

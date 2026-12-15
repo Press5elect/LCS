@@ -1,9 +1,9 @@
-// PS5_GTALCS - the iOS build's console title: finds the player's iOS app (lcs.app from their IPA),
+// PS5_GTALCS - the iOS game in the console title (main_title.cpp picks it): finds the player's iOS app (lcs.app from their IPA),
 // runs its arm64 executable on Dynarmic's A64 frontend with OpenGL ES through Zink and RADV
 // (ps5gl), and gives the game the DualSense as an extended gamepad (GameController).
 //
 // The player's files go in one folder, the first of these that has the app or an IPA:
-//   /data/lcs-ios/  /mnt/usb0/lcs-ios/  /mnt/usb1/lcs-ios/  /mnt/ext0/lcs-ios/
+//   the title's game/ folder  /data/lcs-ios/  /mnt/usb0/lcs-ios/  /mnt/usb1/lcs-ios/  /mnt/ext0/lcs-ios/
 // holding lcs.app (the folder inside the IPA's Payload/), Payload/lcs.app, or the IPA itself
 // (any *.ipa): an IPA is unpacked once, beside itself (on a USB drive, onto that drive). The
 // game's own files and saves are kept in /data/lcs-ios/home, the boot log is
@@ -72,6 +72,7 @@
 #include <vector>
 
 extern "C" void catchReturnFromMain(int status);
+extern bool lcs_both_games;  // main_title.cpp
 
 using namespace lcs;
 
@@ -194,14 +195,13 @@ bool g_screen = false;  // graphics are up: messages go on the screen too
 
 }  // namespace
 
-int main() {
-    platform_init("LCS iOS");
-    ps5_fp_ieee();
-
+// game_dir: the title's game/ folder (main_title.cpp), looked in first; note: why this game was picked
+int lcs_ios_main(const std::string& game_dir, const std::string& note) {
     const std::string data = "/data/lcs-ios";
     make_dirs(data + "/home");
     log::open((data + "/boot.log").c_str());
-    LOGI("PS5_GTALCS iOS %s: the iOS app on Dynarmic A64, OpenGL ES on Zink on RADV", LCS_VERSION);
+    LOGI("PS5_GTALCS %s: the iOS game on Dynarmic A64", LCS_VERSION);
+    if (!note.empty()) LOGI("title: %s", note.c_str());
 
     // Graphics first, so the search for the app and the IPA's unpacking are shown on the screen
     auto settings = read_settings(data + "/settings.txt");
@@ -247,9 +247,10 @@ int main() {
     g_screen = true;
     status::show("STARTING", -1, {"LOOKING FOR THE GAME"});
 
-    const char* roots[] = {"/data/lcs-ios", "/mnt/usb0/lcs-ios", "/mnt/usb1/lcs-ios", "/mnt/ext0/lcs-ios"};
+    std::vector<std::string> roots = {"/data/lcs-ios", "/mnt/usb0/lcs-ios", "/mnt/usb1/lcs-ios", "/mnt/ext0/lcs-ios"};
+    if (!game_dir.empty()) roots.insert(roots.begin(), game_dir);
     std::string bundle;
-    for (const char* r : roots) {
+    for (const std::string& r : roots) {
         if (!is_dir(r)) continue;
         bundle = find_bundle(r);
         if (bundle.empty()) {
@@ -268,9 +269,10 @@ int main() {
         if (!bundle.empty()) break;
     }
     if (bundle.empty())
-        stay("no app found: put the game's IPA (or the lcs.app folder from its Payload/) in /data/lcs-ios/ "
-             "(or lcs-ios/ on a USB drive)",
-             {"NO GAME FOUND", "PUT YOUR IPA IN /DATA/LCS-IOS/", "OR IN LCS-IOS/ ON A USB DRIVE", "THEN START THE TITLE AGAIN"});
+        stay("no game found: put the game's IPA, or its APK and two OBB files, in the title's game/ folder "
+             "(/data/homebrew/PPSA99253/game/)",
+             {"NO GAME FOUND", "PUT THE IPA, OR THE APK AND ITS TWO OBB FILES,", "IN /DATA/HOMEBREW/PPSA99253/GAME/",
+              "THEN START THE TITLE AGAIN"});
     LOGI("files: app bundle %s", bundle.c_str());
     status::show("STARTING", -1, {"LOADING THE GAME"});
 
@@ -331,6 +333,7 @@ int main() {
         live.anisotropy = [](int a) { ios::gl::set_anisotropy(a); };
         live.fps = [](int n) { s_fps.store(n); };
         live.default_fps = -1;
+        live.both_games = lcs_both_games;
         live.recomp = ios::recomp::built_in();
         options::init(data + "/settings.txt", options::standard_items(settings, live));
         ios::app::add_settings_rows();

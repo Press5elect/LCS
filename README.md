@@ -31,16 +31,26 @@ What the loader does differently from the phone:
   Start) are replaced by Press5elect's DualSense button artwork (`tools/glyphs/dualsense-buttons.png`,
   cut out by `tools/make-glyphs.py`; nothing of the game's): Cross, Circle, Square, Triangle,
   OPTIONS, the touch pad, L1/L2/R1/R2, the sticks and the D-pad, wherever the game shows them. The
-  iOS title shows the same icons.
+  iOS version shows the same icons.
 - **ETC1 textures** are decoded to RGB8 when they are loaded, exactly; checked against Mesa's
   decoder by `tests/etc1_check.cpp`.
 - **Videos** are not played yet: the game is told the intro has ended.
 
 ## On the PS5
 
-The title is `PPSA99252`. Copy its folder to `/data/homebrew/PPSA99252/` and start it the way you
-start other homebrew. Put the game's files, from your own copy, in **one** of these folders (the
-first one that holds an APK is used):
+The title is `PPSA99253`, one title for both versions of the game: the Android release and the
+iOS release (below). Copy its folder to `/data/homebrew/PPSA99253/` and start it the way you start
+other homebrew. Put the game's files, from your own copy, in the title's `game` folder,
+`/data/homebrew/PPSA99253/game/`: the APK and its two OBB files, or the IPA (or the `lcs.app`
+folder from its `Payload/`). The title starts the version it finds there. Updating the title over
+its folder leaves `game/` as it is; deleting the title deletes the game's files with it (not the
+saves, which are kept apart). With both versions there, the iOS one starts; the Game setting
+(Options > Display > Enhancements, shown only then; `game=android` in settings.txt) picks the
+other from the next start. The `PPSA99252` title of earlier builds is not needed any more: delete
+it from the console.
+
+Each version's own folders below still work as before. For the Android version, the first of these
+that holds an APK is used, after `game/`:
 
 | Folder | Where |
 | --- | --- |
@@ -157,10 +167,9 @@ console's own OpenGL is not used.
 
 ## The iOS build (test)
 
-A second title, `PPSA99253`, runs the iOS release of the game (version 2.4.152)
-instead: its arm64 executable on Dynarmic's A64 JIT, with libSystem, libc++, the Objective-C
+The same title runs the iOS release of the game (version 2.4.152) when it finds that instead: its arm64 executable on Dynarmic's A64 JIT, with libSystem, libc++, the Objective-C
 runtime, Foundation, UIKit, GLKit, OpenGL ES 2, OpenAL and GameController answered by the loader
-(`src/ios/`). It installs beside the Android title; neither touches the other's files.
+(`src/ios/`). The two versions keep their saves and settings apart.
 The game's MP3 decoding (its bundled libmpg123) is answered by a native libmpg123 1.34.1 linked into
 the title (`src/ios/mpg123_64.cpp`), so the game's ARM copy of it never runs.
 Two hot functions of the game's own zlib 1.2.8 and libpng 1.6.39 (`inflate_fast` and the Paeth
@@ -168,9 +177,10 @@ row filter) run as native code (`src/ios/native_fns.cpp`), after a check that th
 the expected ones; they decode every PNG the menus load (opening the pause menu on the PC: 0.44 s
 of game code, now 0.34 s). The game's files are read through the title's own buffered reader.
 
-Put the game's IPA, from your own copy, in **one** of `/data/lcs-ios/` or `lcs-ios/` on a USB drive
-(`/mnt/usb0/lcs-ios/`, `/mnt/usb1/lcs-ios/`, `/mnt/ext0/lcs-ios/`). The first start unpacks the
-IPA's `Payload/lcs.app` beside it (on a USB drive, onto that drive), with its progress on the screen
+Put the game's IPA, from your own copy, in the title's `game` folder, or in **one** of
+`/data/lcs-ios/` or `lcs-ios/` on a USB drive (`/mnt/usb0/lcs-ios/`, `/mnt/usb1/lcs-ios/`,
+`/mnt/ext0/lcs-ios/`). The first start unpacks the IPA's `Payload/lcs.app` beside it (on a USB
+drive, onto that drive), with its progress on the screen
 (per cent, MB, files, time left; about 1.9 GB). An interrupted unpack carries on where it stopped at
 the next start. The unpacked `lcs.app` folder can also be copied there directly. Without an IPA, or
 if it cannot be unpacked, the title says so on the screen. Saves and settings are kept in `/data/lcs-ios/home/`, the boot
@@ -225,8 +235,8 @@ its `tools/setup-native-dependencies.sh` and `tools/build-radv.sh release`), `PS
 
 ```bash
 ps5/tools/build-mesa.sh        # RADV + Zink + ps5gl from PS5_Mesa's pin and ps5/patches/mesa -> .deps/mesa-ps5/
-ps5/tools/build.sh             # the titles -> dist/PPSA99252/ (Android) and dist/PPSA99253/ (iOS)
-python3 ps5/tools/stage-notices.py --check dist/PPSA99252
+ps5/tools/build.sh             # the title, both versions of the game in one eboot -> dist/PPSA99253/
+python3 ps5/tools/stage-notices.py --check dist/PPSA99253
 ps5/tools/make-release-zip.sh vX.Y.Z   # dist/PS5_GTALCS-vX.Y.Z.zip and dist/SHA256SUMS
 ```
 

@@ -40,9 +40,8 @@ ps5gl=$mesa/libps5gl_all.a
 export PS5_CLANG=${PS5_CLANG:-$(command -v clang || true)}
 tool="$vulkan/build/host/ps5-native-tool"
 native="$vulkan/tooling/native"
-# The title's metadata: eboot_ios is the iOS build's title (sce_sys-ios/), eboot the Android one
+# The title's metadata (PPSA99253)
 sys_dir="$ps5/sce_sys"
-[[ ${output##*/} == eboot_ios* ]] && sys_dir="$ps5/sce_sys-ios"
 param="$sys_dir/param.json"
 
 for file in "$archive" "$ps5gl" "$tool" "$param" "$sdk/bin/prospero-lld" "$vulkan/tools/radv-link.sh" \

@@ -121,7 +121,7 @@ def stage(app, vulkan, mesa_dir):
         artifacts=["eboot.bin"], texts="licenses/openal-soft/",
         source=dict(remote=remote, revision=rev, dirty=False, patches="ps5/patches/openal-soft/")))
 
-    # libmpg123: the iOS title's MP3 decoding (src/ios/mpg123_64.cpp), from the release tarball
+    # libmpg123: the iOS game's MP3 decoding (src/ios/mpg123_64.cpp), from the release tarball
     # tools/fetch-deps.sh checks against its SHA-256
     param = app / "sce_sys/param.json"
     if param.exists() and json.loads(param.read_text()).get("titleId") == "PPSA99253":
@@ -132,7 +132,7 @@ def stage(app, vulkan, mesa_dir):
         version = re.search(r"^PACKAGE_VERSION='([^']+)'", (mp / "configure").read_text(), re.M)
         version = version.group(1) if version else "unknown"
         parts.append(dict(
-            id="mpg123", name="libmpg123, the game's MP3 decoding (iOS title)",
+            id="mpg123", name="libmpg123, the iOS game's MP3 decoding",
             licence="LGPL-2.1-or-later (conveyed here under the GPL-3.0-or-later the title is under)",
             copyright=["Copyright (c) 1995-2020 by Michael Hipp and others (the mpg123 project; AUTHORS)"],
             artifacts=["eboot.bin"], texts="licenses/mpg123/",
