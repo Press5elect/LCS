@@ -1,302 +1,357 @@
 # PS5_GTALCS
 
-A loader that runs the game's phone releases natively on a jailbroken PlayStation 5, as one
-homebrew title, `PPSA99253`:
+**Grand Theft Auto: Liberty City Stories — Android and iOS mobile releases running on a jailbroken PlayStation 5.**
 
-- the **Android release** (package `com.rockstargames.gtalcs`, version 2.4): its ARMv7 library on
-  Dynarmic's A32 JIT;
-- the **iOS release** (version 2.4.152): its arm64 executable on Dynarmic's A64 JIT.
+PS5_GTALCS is a native PS5 homebrew loader for the game's original mobile releases. It supplies the Android or iOS environment expected by the original executable and translates the guest ARM code with [Dynarmic](https://github.com/azahar-emu/dynarmic). Both mobile versions run from one PS5 title:
 
-Everything the game asks of Android or iOS is answered by the loader. The picture goes through
-OpenGL ES on Zink on RADV (the Vulkan driver linked into the title), or through the title's own
-renderer on Vulkan 1.4. Only the loader is distributed: I supply the game's files (APK and OBB, or
-IPA) from my own copy.
+- **Android 2.4** — ARMv7 guest code translated with Dynarmic's A32 JIT.
+- **iOS 2.4.152** — arm64 guest code translated with Dynarmic's A64 JIT.
 
-**Latest release: [v1.0.0](https://github.com/Press5elect/LCS/releases/tag/v1.0.0)** (17 December 2026).
-No game files come with it, and none ever will.
+The loader is the only part distributed here. **No game, APK, OBB, IPA, app bundle, save data or other copyrighted game files are included.** You must supply the corresponding files from your own legally obtained copy.
 
-## How it works
+[Download the latest release](https://github.com/Press5elect/LCS/releases/latest) · [Report a problem](https://github.com/Press5elect/LCS/issues) · [License](LICENSE) · [Legal notices](NOTICE)
 
-| Part | Where | What it does |
-| --- | --- | --- |
-| CPU | `src/core/cpu.*`, `src/ios/cpu64.*` | Dynarmic's ARMv7 (Android) or ARMv8 (iOS) JIT, one per guest thread |
-| Memory | `src/core/memory.*` | The guest's address space in one host reservation, with a guest heap |
-| Android | `src/core/elf.*`, `src/hle/` | Loads the library; bionic libc, pthreads, GLES2/EGL, OpenAL, AAsset, liblog and JNI as host code |
-| Android activity | `src/game/app.*` | What the Java side did: start-up order, the Java methods the game calls, the gamepad |
-| iOS | `src/ios/` | Mach-O loader; libSystem, libc++, the Objective-C runtime, Foundation, UIKit, GLKit, OpenGL ES 2, OpenAL and GameController |
-| Settings | `src/core/options*`, `src/core/menu_rows.*` | The settings panel, and the same settings as pages of the game's own Options menu |
-| Game fixes | `src/core/game_fixes.h`, `src/core/timing_fixes.*` | The 60 fps fixes and the draw and detail distances, each behind a setting |
-| Graphics | `src/gfx/` | Zink (`gfx_ps5gl.cpp`) or the Vulkan 1.4 renderer (`vk/`), SMAA, RTE texture upscaling, the panel's drawing |
-| Console | `ps5/src/` | The PS5 title: display, pad, audio, clock, thread layout, boot log |
-| PC builds | `src/host/`, `src/ios/host/` | Run either version off screen with Mesa, for testing: boot log, screenshots, scripted presses |
+---
 
-What the loader does differently from the phone:
+## At a glance
 
-- **Fully offline.** Social Club start-up is answered offline (the game's own signed-out path);
-  every online function of the game (Social Club sign-in and screen, cloud saves, analytics and
-  telemetry, the network check) answers "signed out, no network"; and the online menu entries are
-  taken out: the "Rockstar Games" tile of the main and pause menus (store, Warehouse and Social
-  Club links), the Social Club sign-out in the game settings, and the two "Cloud Not Available"
-  slots of the Load, Save and Delete Game screens. Links the game still asks to open are logged,
-  not opened. The iOS version's "play gate" before a new game is answered offline (passed).
-- **A controller game.** The game's own gamepad support drives it. The phone's touch options are
-  taken out of the Controls page (View Controls, Adjust Controls, Touch Layout, Touch Steering,
-  Accelerometer, Left Handed Analog, and Android's Vibration Feedback). Instead it holds
-  Vibration, Swap Sticks and Button Mapping (below).
-- **Vibration** is the game's own: the phone versions still make the PS2's pad shakes (crashes, a
-  car taking damage, explosions and gunfire within 70 units of the camera, passing trains) but did
-  nothing with them. They now drive the DualSense's large motor.
-- **DualSense button icons.** The game's controller icons (an Android pad's A/B/X/Y, Back and
-  Start) are replaced by Press5elect's DualSense button artwork (`tools/glyphs/dualsense-buttons.png`,
-  cut out by `tools/make-glyphs.py`; nothing of the game's), in both versions.
-- **Quit** in the game's menus closes the title (iOS: a Quit tile added to the main and pause
-  menus, after the game's "Are you sure?").
-- **A Cheats entry** in the pause menu (after Resume) opens the game's own cheats page, which the
-  release keeps but no menu leads to.
-- **Textures:** Android's ETC1 is decoded to RGB8 when loaded, exactly (checked against Mesa's
-  decoder by `tests/etc1_check.cpp`); iOS's PVRTC on the CPU with AVX2, on four threads for large
-  images.
-- **Videos** are not played yet: the game is told the intro has ended.
-
-## On the PS5
-
-Copy the title's folder to `/data/homebrew/PPSA99253/` and start it the way you start other
-homebrew. Put the game's files, from your own copy, in the title's `game` folder,
-`/data/homebrew/PPSA99253/game/`: the APK and its two OBB files, or the IPA (or the `lcs.app`
-folder from its `Payload/`). The title starts the version it finds there. With both there, the iOS
-one starts, and the Game setting (`game=android`) picks the other from the next start. Updating the
-title over its folder leaves `game/` as it is; deleting the title deletes the game's files with it,
-not the saves, which are kept apart. The `PPSA99252` title of earlier builds is not needed any more.
-
-The older folders still work, after `game/`:
-
-| Version | Folders | Saves, settings and boot log |
-| --- | --- | --- |
-| Android | `/data/lcs/`, or `lcs/` on a USB drive (`/mnt/usb0/`, `/mnt/usb1/`) or the extended storage (`/mnt/ext0/`) | `/data/lcs/` (`files/`, `saves/`, `settings.txt`, `boot.log`) |
-| iOS | `/data/lcs-ios/`, or `lcs-ios/` on the same drives | `/data/lcs-ios/` (`home/`, `settings.txt`, `boot.log`) |
-
-An Android folder holds the APK (any name ending in `.apk`, version 2.4) with its `main.*.obb` and
-`patch.*.obb` beside it. The first start of the iOS version unpacks the IPA's `Payload/lcs.app`
-beside it (about 1.9 GB), with its progress on the screen; an interrupted unpack carries on at the
-next start. If the game cannot be found or started, the title says why on the screen and in the
-boot log and waits: close it with the PS button. Send the boot log when something goes wrong.
-
-| Pad | Game |
+| | |
 | --- | --- |
-| Cross, Circle, Square, Triangle | A, B, X, Y |
-| L1, R1, L2, R2 | L1, R1, left and right triggers |
-| L3, R3, sticks, D-pad | the same |
-| Options | Start (pause) |
-| Touch pad (press) | Back (Android) |
-| Options + touch pad | the title's settings panel |
+| Platform | Jailbroken PlayStation 5 with homebrew support |
+| Homebrew title ID | `PPSA99253` |
+| Android guest | `com.rockstargames.gtalcs`, version `2.4`, ARMv7 / A32 JIT |
+| iOS guest | Version `2.4.152`, arm64 / A64 JIT |
+| Graphics | OpenGL ES through Mesa Zink on RADV, or the title's Vulkan 1.4 renderer |
+| Input | DualSense; controller-first interface, no touchscreen controls |
+| Network | Offline; online game services and menu entries are disabled |
+| Latest release | [v1.0.0 — 17 December 2026](https://github.com/Press5elect/LCS/releases/tag/v1.0.0) |
+
+> [!IMPORTANT]
+> This is an unofficial compatibility loader, not a Rockstar Games release and not a native reimplementation of the game. It is not affiliated with or supported by Rockstar Games, Take-Two Interactive, Sony Interactive Entertainment, or the original Android/iOS developers.
+
+> [!WARNING]
+> Supply only game files from your own legally obtained copy. Do not upload APKs, OBBs, IPAs, decrypted app bundles, game assets, saves or firmware in issues or pull requests. The repository and release archive contain the loader, not the game.
+
+## What it does
+
+### One PS5 title for both mobile releases
+
+The title looks for the original mobile game files in its `game/` directory. It can run the Android release or the iOS release without installing either mobile operating system on the console.
+
+When both versions are present, the iOS release starts by default. Select the Android version in **Options → Game Settings → Game**; the choice is applied on the next start. You can also set `game=android` in `settings.txt`.
+
+### A controller-first game
+
+The phone interfaces are adapted for a DualSense controller:
+
+- Touchscreen-only control options are removed from the game's Controls menu.
+- The game's own controller input is used for movement, camera and menus.
+- Game-generated vibration events are routed to the DualSense vibration interface.
+- Android-style controller glyphs are replaced with Press5elect's DualSense button artwork.
+- **Swap Sticks** and **Button Mapping** are available under Options → Controls.
+- A **Quit** entry closes the PS5 title. A **Cheats** entry opens the cheats page already present in the game.
+
+### Offline by design
+
+The loader does not provide online services. Social Club startup follows the game's signed-out path; sign-in, cloud saves, analytics, telemetry and network checks are answered as offline. Related online menu entries and links are removed or suppressed. Links the game still tries to open are logged rather than launched.
+
+### Graphics and image quality
+
+Two graphics paths are available:
+
+| Renderer | Description | Notes |
+| --- | --- | --- |
+| **Zink** (default) | The game's OpenGL ES calls are implemented by Mesa Zink on the PS5 RADV Vulkan driver. | RTE texture upscaling and Mesa glthread are available on this path. |
+| **Vulkan** | The title's own OpenGL ES renderer, backed directly by Vulkan 1.4 / RADV. | RTE texture upscaling and glthread are not available on this path yet. |
+
+Available picture options include:
+
+- 3D render scale, including supersampling.
+- MSAA and SMAA.
+- Anisotropic texture filtering.
+- Draw distance and detailed-geometry distance controls.
+- RTE runtime texture upscaling on the Zink path, with selectable filters and memory limits.
+- Frame-rate selection.
+
+Most enhancements are **off by default**. The default settings retain the game's own behaviour, with its 3D scene rendered at the display resolution.
+
+### Optional 60 FPS behaviour fixes
+
+Some routines in the game use frame counts rather than elapsed time. At 60 FPS, this can make certain effects or behaviours run twice as fast as intended. Optional fixes adjust:
+
+- Vehicle rolling resistance.
+- Particle effects and continuous emitters.
+- Radio stations that are not currently selected.
+
+These fixes are disabled by default. Enable them individually under **Options → Game Settings → More Settings** and check the result in your own gameplay.
+
+### Performance work
+
+The project includes platform-specific work intended to reduce avoidable CPU overhead, including a dedicated game thread layout, a low-overhead console clock, Mesa glthread on the Zink path, buffered game-file reads, and native implementations of selected iOS-side media and compression routines. These are implementation details, not a promise of a particular frame rate in every scene or configuration.
+
+---
+
+## Install or update
+
+### Requirements
+
+- A jailbroken PS5 that can launch homebrew titles.
+- The latest PS5_GTALCS release archive.
+- Your own Android or iOS copy of the game, with its corresponding original files.
+- A way to copy files to the console.
+
+### Install
+
+1. Download the [latest release](https://github.com/Press5elect/LCS/releases/latest) and extract the ZIP.
+2. Copy the `PPSA99253` folder to `/data/homebrew/` on the PS5. The resulting path should be `/data/homebrew/PPSA99253/`.
+3. Create or use `/data/homebrew/PPSA99253/game/` and place **one** of the following sets of files there:
+   - **Android:** the version `2.4` APK and its matching `main.*.obb` and `patch.*.obb` files, beside the APK. The APK may have any filename ending in `.apk`.
+   - **iOS:** the version `2.4.152` IPA, or the extracted `Payload/lcs.app` directory from that IPA.
+4. Launch PS5_GTALCS using the same homebrew launcher you use for other titles.
+
+On the first iOS start, the title unpacks `Payload/lcs.app` from the IPA into its data area. This takes about **1.9 GB**; progress is shown on screen. If unpacking is interrupted, it resumes on the next start.
+
+If both Android and iOS files are present, iOS starts by default. To use Android, select it in **Options → Game Settings → Game**, or set `game=android` in `settings.txt`; restart the title for the change to take effect.
+
+### Update
+
+Copy the new `PPSA99253` folder over the existing title folder. This preserves the `game/` directory. Avoid deleting the whole title folder before updating unless you have backed up the files you placed there.
+
+Saves and settings are stored separately from the title:
+
+| Version | Data directory | Contents |
+| --- | --- | --- |
+| Android | `/data/lcs/` | `files/`, `saves/`, `settings.txt`, `boot.log` |
+| iOS | `/data/lcs-ios/` | `home/`, `settings.txt`, `boot.log` |
+
+The title can also find the older `lcs/` and `lcs-ios/` data folders on supported USB storage (`/mnt/usb0/`, `/mnt/usb1/`) or extended storage (`/mnt/ext0/`). The current recommended location for the game files is the title's own `game/` directory.
+
+---
+
+## Controls
+
+The following table describes the default mapping between the DualSense and the game's controller layout.
+
+| DualSense | In-game action |
+| --- | --- |
+| Cross / Circle / Square / Triangle | A / B / X / Y |
+| L1 / R1 | L1 / R1 |
+| L2 / R2 | Left / right triggers |
+| L3 / R3, sticks and D-pad | Same as the corresponding gamepad controls |
+| Options | Start / pause |
+| Touch pad press | Back (Android version) |
+| Options + touch pad press | Open the PS5_GTALCS settings panel |
+
+The **Button Mapping** page can remap Cross, Circle, Square, Triangle, L1, R1, L2, R2, L3 and R3 to another supported face/shoulder/stick button or to `none`. The D-pad, Options and touch pad remain fixed so that the menus and settings panel are always reachable.
+
+---
 
 ## Settings
 
-The settings are in three places, all the same settings, saved to the version's `settings.txt`:
+Settings can be changed in three places. They all write to the same per-version `settings.txt` file:
 
-- **The game's own Options menu**, drawn by the game's frontend in its font and with its sounds:
-  - Options > Display > **Enhancements**: SMAA, MSAA, 3D Resolution, Draw Distance, Detail
-    Distance, Texture Filtering, Texture Upscaling, Upscaling Filter, Upscaling Memory, Frame Rate.
-  - Options > **Game Settings**: Renderer (and Game, when both versions are there), the Cheats
-    entry, Settings in the Game's Menu, GL on Its Own Thread, and a **More Settings** row leading to
-    the 60 fps fixes and any row Game Settings has no room for (such as the performance log).
-  - Options > **Controls**: Vibration, Swap Sticks, and **Button Mapping**, a page with a row for
-    each of Cross, Circle, Square, Triangle, L1, R1, L2, R2, L3 and R3. Each can do the job of any
-    of them, or nothing. The D-pad, Options and the touch pad cannot be remapped, so the menus and
-    the panel can always be reached.
-- **The settings panel**: press Options and the touch pad together. The game pauses; up and down
-  choose, left and right (or Cross) change, Circle closes and saves.
-- **`settings.txt`**, one `key=value` a line.
+1. **The game's Options menu** — Display → Enhancements, Game Settings, Controls and More Settings.
+2. **The PS5_GTALCS settings panel** — press Options and the touch pad together. Use up/down to select, left/right or Cross to change, and Circle to close and save.
+3. **`settings.txt`** — one `key=value` entry per line in the Android or iOS data directory.
 
-Changes to the frame rate, SMAA, texture filtering, the draw and detail distances, the controller
-rows and the 60 fps fixes take effect at once. The others take effect at the next start: the menu
-says "(restart)" and the panel shows them in amber.
+Some changes apply immediately. Settings that need a restart are marked in the game menu; the settings panel highlights them in amber.
 
-Defaults are the game's own behaviour at its best settings. The title tells the game the console's
-CPU clock, so it picks its High preset, and draws the 3D scene at the display's full resolution.
-Enhancements and fixes are off until chosen.
+### Picture settings
 
-### Picture
-
-| Setting | What it does |
+| Setting | Function |
 | --- | --- |
-| `render_scale=F` | The 3D scene's resolution as a share of the display's (default 1; 2: twice the width and height, supersampled). |
-| `msaa=N` | Multisample anti-aliasing on the 3D scene, 2, 4 or 8 samples (default 0: off). |
-| `smaa=1` | SMAA (preset High) on the finished picture, menus and HUD included (default 0: off). |
-| `anisotropy=N` | Anisotropic filtering of the game's mipmapped textures (default 16; 1: off). |
-| `draw_distance=F` | How far away the scene is cut off (default: the game's own, from the detail level and the weather; above 1 draws farther). The Android version has its own setting for it (1.0 on High); the iOS version has none, so there the title multiplies the weather's far clip (up to 2000 units) by it. |
-| `detail_distance=F` | How far detailed buildings and objects are drawn before the game's simple far versions (LOD models) replace them: 1.5, 2 or 3 times the detail level's own distance (default 0: the game's own). The spawning distance of people and cars stays the game's. |
-| `texture_upscale=N` | The game's textures remade at 2x, 4x or 6x on the GPU by RTE (default 0: off). Zink only for now. See below. |
-| `texture_filter=NAME` | RTE's filter: `edge-lanczos2` (default), `lanczos3`, `easu`, `easu-rcas`, `fsrcnn`, `esr` (Real-ESRGAN), `xbrz` (pixel art). |
-| `texture_memory=N` | The memory RTE may keep upscaled textures in, in MiB: `1024` (default), `2048`, `3072`, `4096`, or `0` (Auto: half of the free memory over 4 GiB, from 1 to 4 GiB). Past it, the least recently used are let go and remade when seen again. |
-| `renderer=vulkan` | The game's OpenGL ES carried out by the title's own renderer on Vulkan 1.4 (RADV), with no GL driver in between, instead of Mesa's GL on Zink (default `zink`). Texture upscaling and glthread are not available with it yet. |
-| `fps=N` | The game's frames a second (default 60, the rate it was made for, so cutscenes, animation and sound stay in step; `fps=0`: unpaced). |
+| `render_scale=F` | 3D scene resolution as a multiple of display resolution. `1` is native; `2` renders twice the width and height. Default: `1`. |
+| `msaa=N` | MSAA sample count: `2`, `4` or `8`. Default: `0` (off). |
+| `smaa=1` | Enables SMAA on the finished image, including menus and HUD. Default: `0` (off). |
+| `anisotropy=N` | Anisotropic filtering level. Default: `16`; `1` disables it. |
+| `draw_distance=F` | Scales the distance at which the scene is drawn. `1` uses the game's own setting; values above `1` draw farther. |
+| `detail_distance=F` | Detailed building/object distance multiplier: `1.5`, `2` or `3`. Default: `0` (game default). Pedestrian and vehicle spawning distances are unchanged. |
+| `texture_upscale=N` | RTE texture-upscaling factor: `2`, `4` or `6`. Default: `0` (off). Zink renderer only. |
+| `texture_filter=NAME` | RTE filter: `edge-lanczos2` (default), `lanczos3`, `easu`, `easu-rcas`, `fsrcnn`, `esr` (Real-ESRGAN) or `xbrz`. |
+| `texture_memory=N` | RTE texture cache limit in MiB: `1024`, `2048`, `3072`, `4096`, or `0` (automatic, 1–4 GiB depending on available memory). Default: `1024`. |
+| `renderer=NAME` | `zink` (default) or `vulkan`. The Vulkan path does not currently support RTE texture upscaling or Mesa glthread. |
+| `fps=N` | Frame-rate cap. Default: `60`; `0` disables pacing. The game was made for 60 FPS on mobile, so unpaced mode can affect timing and audio/video synchronisation. |
 
-### The 60 fps fixes
+### Optional 60 FPS fixes
 
-The game was made for the PS2's 30 frames a second, and some of its code counts frames instead of
-time, so at 60 those things ran twice as fast. Each fix scales them by the time step against a 30 fps
-frame's, only for shorter frames, as gta-stories-recompiled does for the PS2 game. All default to 0
-(the game's own) and are on Options > Game Settings > More Settings.
+All are disabled by default (`0`). Enable them individually after checking the result in-game.
 
-| Setting | What it fixes |
+| Setting | Function |
 | --- | --- |
-| `rolling_fix=1` | A car or bike rolling with no gas slowed twice as fast: the game applies its rolling resistance once a frame. |
-| `particle_fix=1` | Smoke, sparks, dust and splashes faded, turned, grew and animated twice as fast and vanished early, and the continuous emitters (engine and tyre smoke, wheel dirt, exhaust, rain, fountains, rotor dust...) made twice as many. The emitters are throttled in the Android version only. |
-| `radio_fix=1` | Stations you are not listening to ran at twice real time: the game advances them 33 ms (a PS2 frame) every frame. |
+| `rolling_fix=1` | Adjusts vehicle and bike rolling resistance, which otherwise applies once per frame. |
+| `particle_fix=1` | Corrects the time-dependent behaviour of smoke, sparks, dust, splashes and other particle effects. Continuous-emitter throttling applies to Android only. |
+| `radio_fix=1` | Corrects the playback rate of radio stations that are not currently selected. |
 
-### Controller
+### Controller settings
 
-| Setting | What it does |
+| Setting | Function |
 | --- | --- |
-| `vibration=F` | The game's shakes on the DualSense: `0` (default), `0.5` or `1`. |
-| `swap_sticks=1` | The left stick moves the camera, the right one walks and steers. |
-| `map_cross=B` ... `map_r3=B` | What each button does: the job of button `B` (`cross`, `circle`, `square`, `triangle`, `l1`, `r1`, `l2`, `r2`, `l3`, `r3`) or `none`. |
+| `vibration=F` | Game-generated vibration level routed to the DualSense: `0`, `0.5` or `1`. Default: `0`. |
+| `swap_sticks=1` | Swaps the left and right stick roles. |
+| `map_cross=B` … `map_r3=B` | Maps each supported button to another supported button or `none`. |
 
-### The title
+### Title and diagnostics settings
 
-| Setting | What it does |
+| Setting | Function |
 | --- | --- |
-| `game=ios` / `game=android` | Which version starts when both are there. |
-| `cheats=0` | No Cheats entry in the pause menu. |
-| `menu_settings=0` | The settings not in the game's own Options menu. |
-| `glthread=0` | Mesa's glthread off (Zink only): the game's OpenGL calls run on its own thread instead of a second CPU thread. |
-| `thread_layout=0` | The console places the game's threads as it likes (by default the game's main thread has core 0 to itself and its other threads run elsewhere). |
-| `profile=1` | Every 600 frames, where each thread's frame time goes: the game's own code and each call it makes. `profile=2` (iOS) also samples every frame over 25 ms and writes the samples at Quit Game to `frame-samples.txt`. |
-| `fast_poll=0` | (Android) The render thread waits for the game's other threads with the 1 ms sleeps the game asks for, instead of 100 microsecond ones. |
-| `unsafe_fp=0` | (Android; default on) Dynarmic's exact floating point instead of its faster unsafe optimisations. On iOS it is off by default and `unsafe_fp=1` turns it on. |
-| `skip_tap=0` | The title screen's "Tap To Continue" waits for Cross again (by default the title presses it for you). |
-| `resolution=WxH` | (iOS) The size of the game's screen. |
+| `game=ios` / `game=android` | Selects which mobile release starts when both are present. |
+| `cheats=0` | Hides the Cheats entry in the pause menu. |
+| `menu_settings=0` | Hides settings rows that do not fit in the game's own Options menu. |
+| `glthread=0` | Disables Mesa glthread (Zink only); game OpenGL calls then run without Mesa's separate GL thread. |
+| `thread_layout=0` | Disables the custom thread placement and leaves placement to the console. |
+| `profile=1` | Writes per-thread timing information every 600 frames. |
+| `profile=2` | iOS only: also samples individual frames longer than 25 ms and writes `frame-samples.txt` when the title exits. |
+| `fast_poll=0` | Android only: uses the 1 ms waits requested by the game instead of the shorter 100 μs polling waits. |
+| `unsafe_fp=0` | Selects Dynarmic's exact floating-point behaviour instead of faster unsafe optimisations. The default differs between Android and iOS. |
+| `skip_tap=0` | Makes the title screen wait for Cross at “Tap To Continue” instead of automatically pressing it. |
+| `resolution=WxH` | Sets the iOS game's render resolution, for example `1920x1080`. |
 
-The boot log reports the frame times every 600 frames (minimum, average, maximum and late frames)
-and names each frame that took more than two frames' time, with what was done in it.
+The boot log includes frame-time summaries every 600 frames (minimum, average, maximum and late frames) and identifies frames that take more than two frame intervals.
 
-### Texture upscaling
+---
 
-Texture upscaling is RTE (Runtime Texture Enhancement, "RTE by Press5elect", with parts from "OGBox
-by Press5elect"), the same library OGBox uses. A texture whose texels stay the same for a second
-and which the game draws with is remade on the GPU, a few a frame, at the chosen factor and filter;
-the game's draws then sample the new image (its mipmaps included). RTE works inside Zink's own
-Vulkan device and command buffer, through texture hooks added to Zink (`ps5/patches/mesa/0005`):
-nothing waits for the GPU, and with upscaling off nothing changes. Only 2D colour textures are
-upscaled, and a texture the game samples without mipmaps uses only the largest image. It is not yet
-available with the Vulkan renderer.
+## Status and known limitations
 
-### Speed
+The v1.0.0 release was tested on a PS5 connected to a 3840×2160 display at 60 Hz. These are short verification sessions, not compatibility guarantees or performance promises for every area of the game.
 
-- The game's GL calls run on Mesa's glthread, beside the game's own thread (Zink). The title
-  answers the few questions the game asks of GL (bound buffers, framebuffer completeness, unpack
-  alignment) from its own records, so the game's thread never waits for the driver.
-- The time comes from the processor's own counter: `clock_gettime(CLOCK_MONOTONIC)`, a system call
-  of about 1 microsecond on the console, becomes a read of about 11 nanoseconds (Crux2's clock,
-  checked against the kernel's once a second).
-- The game's main thread has core 0 to itself, as OGBox and Crux2 place their emulated CPUs.
-- iOS: the game's MP3 decoding runs as a native libmpg123 1.34.1, and two hot functions of its zlib
-  and libpng (`inflate_fast` and the Paeth filter) run as native code after a check of the game's
-  bytes. The game's files are read through the title's own buffered reader.
+| Configuration | Reported console test |
+| --- | --- |
+| iOS 2.4.152, Vulkan renderer, 2× 3D render scale and 4× MSAA | 7.5 minutes of gameplay at 60 FPS; reported frame time was 16.7 ms with no late frames, and the game thread took about 10 ms per frame. |
+| Android 2.4, Zink renderer | Two sessions of 16 and 17.5 minutes. Menus ran at 100–117 FPS; gameplay varied between 45 and 70 FPS across the reported runs. |
 
-### Recompiled game code (iOS, private builds only)
+The following items were **not yet tested on a PS5** for the v1.0.0 release:
 
-`tools/recomp64` turns the iOS game's arm64 functions into C ahead of time (99.4% of its
-instructions; the rest stays on Dynarmic), from the player's own copy of the game:
+- Android version with the Vulkan renderer.
+- SMAA and RTE texture upscaling.
+- Particle and radio timing fixes.
+- Draw-distance and detail-distance overrides.
+- Button Mapping, Swap Sticks and the More Settings page.
+- The Vulkan-renderer fix for characters previously shaded with black-and-white patches was checked on PC, but had not yet been confirmed on console.
+
+**Video playback is not implemented yet.** The loader tells the game that the intro has ended rather than playing the original video.
+
+---
+
+## How it works
+
+| Component | Implementation |
+| --- | --- |
+| Android CPU | Dynarmic A32 JIT translates the game's ARMv7 code. |
+| iOS CPU | Dynarmic A64 JIT translates the game's arm64 code. |
+| Android environment | Loader implementations for the Android interfaces used by the game, including bionic libc, pthreads, JNI, EGL/OpenGL ES, assets, logging and audio. |
+| iOS environment | Mach-O loading and the required runtime/framework interfaces, including libSystem, libc++, Objective-C runtime, Foundation, UIKit, GLKit, OpenGL ES and GameController. |
+| Memory | Guest address space backed by a reserved host range and a guest heap. |
+| Graphics | Mesa Zink on RADV, or the title's own Vulkan 1.4 renderer. |
+| Audio | OpenAL Soft integration with the PS5 title's audio output. |
+| PS5 integration | Native title, display, controller, audio, clock, thread layout and boot logging under `ps5/`. |
+
+The Android and iOS releases remain the original game executables. The project supplies the surrounding compatibility environment and platform integration; it does not include the game's code or assets.
+
+---
+
+## Building from source
+
+### PS5 build
+
+The PS5 build expects sibling checkouts of `PS5_Vulkan`, `PS5_Mesa` and `PS5_PayloadSDK`. Set up the native dependencies and RADV toolchain in `PS5_Vulkan` before building.
 
 ```bash
-python3 tools/recomp64/decode.py <Payload/lcs.app/lcs> <work>/insns.pkl
-python3 tools/recomp64/recomp64.py <Payload/lcs.app/lcs> <work>/insns.pkl <work>/out --slide=-0xFEFA8000
-cp src/ios/recomp/rt.h <work>/out/
-cmake -S . -B <work>/build -DLCS_RECOMP_DIR=<work>/out
-```
+# Check the pinned third-party revisions against upstream.
+tools/fetch-deps.sh --check
 
-The output is the game's code: it stays outside the repository, and a build made with it must
-never be published. Such a build shows the setting "Recompiled game code" (`recomp`, default off)
-and checks that the code matches the game before using it. `tests/recomp/difftest.cpp` compares
-each instruction form against Dynarmic from random states (4,208 forms, 1,000 states each: all
-equal). On the PC the game thread's time was the same as Dynarmic's (3.3 ms a frame in the city):
-Dynarmic is already close to native for this code. The title's patches to the game's code (the 60
-fps fixes, the distances) act on the Dynarmic path only. Not tried on a console.
+# Build RADV, Zink and ps5gl from the pinned PS5_Mesa tree and local patches.
+ps5/tools/build-mesa.sh
 
-## Status on the console
+# Build the PS5 title. Output: dist/PPSA99253/
+ps5/tools/build.sh
 
-- **iOS version, Vulkan renderer** (build test-118855c): 7.5 minutes of play at render scale 2 with
-  MSAA 4x, on a 3840x2160 display at 60 Hz. In game it held 60 frames a second (16.7 ms frames, none
-  late, the game's thread about 10 ms a frame); Quit Game closed the title; the game's shakes
-  reached the DualSense (whether the motor ran was not reported); the car physics fix acted. Characters were shaded in black and white
-  patches on RADV. That was the game's shader taking `pow` of a negative number, fixed in test-6738866,
-  not yet confirmed on the console.
-- **Android version, Zink** (builds test-2922a25 and test-6932465): 16 and 17.5 minutes of play at
-  3840x2160. The menus ran at 100 to 117 frames a second, play at 63 to 70 (test-2922a25) and 45 to
-  55 (test-6932465, held by the game's thread at 19 to 23 ms a frame); the pause menu and Quit
-  worked.
-- **Not yet tried on a console:** the Android version on the Vulkan renderer, SMAA, texture
-  upscaling, the particle and radio fixes, the draw and detail distances, Button Mapping, Swap Sticks
-  and the More Settings page.
-
-## Building the PS5 build
-
-Beside this checkout: `PS5_Vulkan` (its RADV link recipe, native tool and `libc.prx`, set up with
-its `tools/setup-native-dependencies.sh` and `tools/build-radv.sh release`), `PS5_Mesa` and
-`PS5_PayloadSDK`.
-
-```bash
-tools/fetch-deps.sh --check    # the pins against upstream's newest
-ps5/tools/build-mesa.sh        # RADV + Zink + ps5gl from PS5_Mesa's pin and ps5/patches/mesa -> .deps/mesa-ps5/
-ps5/tools/build.sh             # the title, both versions in one eboot -> dist/PPSA99253/
+# Verify staged third-party notices.
 python3 ps5/tools/stage-notices.py --check dist/PPSA99253
-ps5/tools/make-release-zip.sh vX.Y.Z   # dist/PS5_GTALCS-vX.Y.Z.zip and dist/SHA256SUMS
+
+# Create a release archive and SHA-256 manifest.
+ps5/tools/make-release-zip.sh vX.Y.Z
 ```
 
-The pins: PS5_Mesa in `ps5/tools/build-mesa.sh`, the payload SDK in `ps5/tools/setup-sdk.sh`, and
-Dynarmic, OpenAL Soft, miniz, RTE, glslang, Vulkan Memory Allocator and libmpg123 (a release
-tarball, checked against its SHA-256) in `tools/fetch-deps.sh`. The changes each needs for the
-console are in `ps5/patches/<name>/`.
+The pinned PS5_Mesa revision is recorded in `ps5/tools/build-mesa.sh`; the payload SDK is set up by `ps5/tools/setup-sdk.sh`. Other dependencies, including Dynarmic, OpenAL Soft, miniz, RTE, glslang, Vulkan Memory Allocator and libmpg123, are fetched by `tools/fetch-deps.sh`. Console-specific changes are kept under `ps5/patches/`.
 
-## Building the PC test builds
+### PC test builds
+
+The host programs run the same loader and HLE code off-screen with Mesa. They are development/test tools, not substitutes for the PS5 title.
 
 ```bash
 tools/fetch-deps.sh
-cmake -S . -B build/host -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+cmake -S . -B build/host -G Ninja \
+  -DCMAKE_C_COMPILER=clang \
+  -DCMAKE_CXX_COMPILER=clang++
 ninja -C build/host gtalcs-host gtalcs-ios-host
-# Android
-build/host/gtalcs-host --apk GTALCS.apk --obb <folder with main.*.obb and patch.*.obb> \
-    --data /tmp/lcs-data --frames 3600 --step-ms 16.667 --shot-every 600 --press 600:0:6
-# iOS
-build/host/gtalcs-ios-host --bundle <Payload/lcs.app> --data /tmp/lcs-ios-data --renderer vulkan \
-    --frames 3600 --press A:1300-1306 --shot-at 3000
 ```
 
-Each reads `settings.txt` from its `--data` folder (the Android one with `--menu-settings`), as the
-console title does. The Android host's `--press FRAME:BUTTON[:FRAMES]` holds a button (0 = A, the
-game's numbering in `src/game/app.h`); the iOS host's `--press BUTTON:FIRST-LAST` takes `A`, `B`, `X`,
-`Y`, the D-pad, `MENU`, `TOUCH`, `LUP`, `R2` and the right stick (`RLEFT`, `RRIGHT`, `RUP`,
-`RDOWN`). With `-DLCS_GFX=ps5gl` the PC builds draw through the same ps5gl and Zink as the console
-(on lavapipe), and `--rte FACTOR[:FILTER]` turns on texture upscaling; `--renderer vulkan` draws
-through the title's Vulkan renderer. The boot log goes to `<data>/boot.log`, screenshots to
-`<data>/shots/`. `LCS_WAV=file.wav` records the sound.
+Example Android test run:
 
-## Release notes
+```bash
+build/host/gtalcs-host \
+  --apk /path/to/your/GTALCS.apk \
+  --obb /path/to/folder/with/main.and.patch.obb \
+  --data /tmp/lcs-data \
+  --frames 3600 --step-ms 16.667 \
+  --shot-every 600 --press 600:0:6
+```
 
-### v1.0.0 (17 December 2026)
+Example iOS test run:
 
-The first release.
+```bash
+build/host/gtalcs-ios-host \
+  --bundle /path/to/your/Payload/lcs.app \
+  --data /tmp/lcs-ios-data \
+  --renderer vulkan \
+  --frames 3600 --press A:1300-1306 --shot-at 3000
+```
 
-**Added**
+The host programs read `settings.txt` from their `--data` directory. Logs are written to `<data>/boot.log`, screenshots to `<data>/shots/`, and `LCS_WAV=file.wav` can be used to record audio. The Android host also supports scripted button presses with `--press FRAME:BUTTON[:FRAMES]`; the iOS host accepts named button ranges such as `A:1300-1306`.
 
-- One title, `PPSA99253`, for both phone releases: the Android release (ARMv7, Dynarmic A32) and
-  the iOS release (arm64, Dynarmic A64), started from the title's `game` folder.
-- Two renderers: OpenGL ES on Zink on RADV (default), and the title's own Vulkan 1.4 renderer
-  (`renderer=vulkan`).
-- Fully offline: every online function answers "signed out, no network", and the online menu
-  entries are taken out.
-- Controller play: the touch options taken out; Vibration from the game's own shakes, Swap Sticks
-  and Button Mapping; DualSense button icons; Quit and a Cheats entry in the game's menus.
-- Settings in the game's own Options menu (Enhancements, Game Settings, More Settings, Controls),
-  in a panel (Options + touch pad) and in `settings.txt`.
-- Picture: 3D resolution, MSAA, SMAA, anisotropic filtering, draw distance, detail distance, and
-  RTE texture upscaling (Zink).
-- The 60 fps fixes, off by default: car rolling resistance, particles, radio stations.
-- Speed: Mesa's glthread, an 11 ns clock, the game's main thread on a core of its own, native MP3,
-  inflate and PNG filter code for the iOS version.
+### Private iOS code-recompilation experiments
 
-## Licence
+The repository contains `tools/recomp64` for experiments that translate functions from a user's own iOS executable into C ahead of time. The generated output contains code from the game and must remain outside the repository. **Builds containing that generated game code must never be published or redistributed.** This path is not part of the public release and has not been tested on a PS5.
 
-GPL-3.0-or-later with an attribution term (NOTICE): "PS5_GTALCS by Press5elect".
+---
+
+## Source tree
+
+| Path | Purpose |
+| --- | --- |
+| `src/core/` | Guest CPU, memory, ELF loading, options and shared loader code. |
+| `src/hle/` | Android interfaces implemented by the loader. |
+| `src/game/` | Game-facing activity/controller integration and DualSense glyphs. |
+| `src/ios/` | iOS Mach-O loading, runtime interfaces and iOS-specific code. |
+| `src/gfx/` | Graphics paths, SMAA, RTE integration and renderer support. |
+| `src/host/` | PC-side Android test host. |
+| `ps5/src/` | Native PS5 title integration. |
+| `ps5/patches/` | PS5-specific changes to third-party components. |
+| `tests/` | Unit, graphics, translation and host-side tests. |
+| `tools/` | Dependency fetching, asset generation and development utilities. |
+
+## Reporting a problem
+
+Before opening an issue:
+
+1. Check whether the problem is already listed in the known limitations above or in the [existing issues](https://github.com/Press5elect/LCS/issues).
+2. State whether you are using the Android or iOS release, the renderer (`zink` or `vulkan`), and any relevant non-default settings.
+3. Attach the matching `boot.log` and `settings.txt`:
+   - Android: `/data/lcs/boot.log` and `/data/lcs/settings.txt`.
+   - iOS: `/data/lcs-ios/boot.log` and `/data/lcs-ios/settings.txt`.
+4. Copy the log **before starting the title again**, because a later start can replace it.
+5. Include the steps that reproduce the problem and, where useful, the approximate in-game location or action.
+
+Do not attach game files, app packages, OBB files, decrypted executables, saves, firmware or keys. Issues should contain enough information to diagnose the loader without sharing copyrighted material.
+
+## Credits and licensing
+
+PS5_GTALCS is based on the work of several projects and authors, including Dynarmic, OpenAL Soft, miniz, libmpg123, Mesa/Zink, glslang, Vulkan Memory Allocator, SMAA and RTE. Their revisions and licence terms are recorded in `NOTICE`, `LICENSE` and the relevant component notices.
+
+The project is licensed under **GPL-3.0-or-later with an additional attribution term**. Anyone conveying Press5elect-authored parts, or a work based on or containing them, must retain the credit **“PS5_GTALCS by Press5elect”** in the locations specified by `NOTICE`. RTE and reused OGBox/Crux2 parts have their own attribution requirements; see the corresponding notices.
+
+The game, its name, trademarks, executable files and assets belong to their respective rights holders. They are not part of this repository or its release archives.
+
+---
+
+**PS5_GTALCS by Press5elect**
