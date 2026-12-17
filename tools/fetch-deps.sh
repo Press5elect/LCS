@@ -5,15 +5,15 @@
 # Copyright (C) 2026 Press5elect. GPL-3.0-or-later; see LICENSE and NOTICE.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-# name, URL, revision: each was upstream's newest when last checked (2026-12-14).
+# name, URL, revision: each was upstream's newest when last checked (2026-12-17).
 deps=(
   "dynarmic https://github.com/azahar-emu/dynarmic a46601580d5512d324104f985b5f0209dc980ddc"
   "miniz https://github.com/richgel999/miniz 347653fb1b4dec254f71cebe3b6ca40fdaeab458"
-  "openal-soft https://github.com/kcat/openal-soft bc92f7c83bfeb55a65464f628980100b3c73475b"
+  "openal-soft https://github.com/kcat/openal-soft 10b2dcae3f8bf8f5c4f1d35632ba5e5544e9c138"
   # RTE (Runtime Texture Enhancement, RTE by Press5elect): the texture upscaling (texture_upscale)
   "rte https://github.com/Press5elect/RTE d3f971bac14743280e1bac1dc5bb33a3c1f3d49c"
   # glslang (Khronos): the game's GLSL ES shaders to SPIR-V for the Vulkan renderer (renderer=vulkan)
-  "glslang https://github.com/KhronosGroup/glslang 1464ad159135ddc44e9c0a398d29e29ef833061f"
+  "glslang https://github.com/KhronosGroup/glslang 77380f9ed994c8b8da96e36f503841440a8daf29"
   # Vulkan Memory Allocator (AMD GPUOpen): the Vulkan renderer's memory (renderer=vulkan)
   "vma https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator 0f1a757da579831283413295cc7f3b47eb521c77"
 )
