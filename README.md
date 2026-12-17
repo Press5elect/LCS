@@ -12,6 +12,9 @@ OpenGL ES on Zink on RADV (the Vulkan driver linked into the title), or through 
 renderer on Vulkan 1.4. Only the loader is distributed: I supply the game's files (APK and OBB, or
 IPA) from my own copy.
 
+**Latest release: [v1.0.0](https://github.com/Press5elect/LCS/releases/tag/v1.0.0)** (17 December 2026).
+No game files come with it, and none ever will.
+
 ## How it works
 
 | Part | Where | What it does |
@@ -269,6 +272,30 @@ game's numbering in `src/game/app.h`); the iOS host's `--press BUTTON:FIRST-LAST
 (on lavapipe), and `--rte FACTOR[:FILTER]` turns on texture upscaling; `--renderer vulkan` draws
 through the title's Vulkan renderer. The boot log goes to `<data>/boot.log`, screenshots to
 `<data>/shots/`. `LCS_WAV=file.wav` records the sound.
+
+## Release notes
+
+### v1.0.0 (17 December 2026)
+
+The first release.
+
+**Added**
+
+- One title, `PPSA99253`, for both phone releases: the Android release (ARMv7, Dynarmic A32) and
+  the iOS release (arm64, Dynarmic A64), started from the title's `game` folder.
+- Two renderers: OpenGL ES on Zink on RADV (default), and the title's own Vulkan 1.4 renderer
+  (`renderer=vulkan`).
+- Fully offline: every online function answers "signed out, no network", and the online menu
+  entries are taken out.
+- Controller play: the touch options taken out; Vibration from the game's own shakes, Swap Sticks
+  and Button Mapping; DualSense button icons; Quit and a Cheats entry in the game's menus.
+- Settings in the game's own Options menu (Enhancements, Game Settings, More Settings, Controls),
+  in a panel (Options + touch pad) and in `settings.txt`.
+- Picture: 3D resolution, MSAA, SMAA, anisotropic filtering, draw distance, detail distance, and
+  RTE texture upscaling (Zink).
+- The 60 fps fixes, off by default: car rolling resistance, particles, radio stations.
+- Speed: Mesa's glthread, an 11 ns clock, the game's main thread on a core of its own, native MP3,
+  inflate and PNG filter code for the iOS version.
 
 ## Licence
 
